@@ -192,7 +192,8 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
     private val signalDetector = VideoSignalDetector()
     private val coordinator = HeadUnitCoordinator(
         reverseStateMachine = ReverseStateMachine(
-            ReverseTimingConfig(activateAfterFrames = 3, deactivateAfterMs = 1_200L)
+            // Trava de sinal do SAA7113 é de hardware (sem ruído): 2 leituras bastam
+            ReverseTimingConfig(activateAfterFrames = 2, deactivateAfterMs = 1_200L)
         )
     )
 
@@ -2119,7 +2120,7 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
                     _uiState.update { it.copy(cameraHardware = hw) }
                 }
             }
-            source.signalEvents(intervalMs = 140L).collect { sample ->
+            source.signalEvents(intervalMs = 100L).collect { sample ->
                 val grid = sample.grid
                 latestValidGrid = grid.takeIf { it.luma.isNotEmpty() }
                 val prevCamState = coordinator.state.cameraState

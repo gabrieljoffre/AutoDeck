@@ -144,6 +144,8 @@ class Stk1160CameraController {
     private var currentAdjustments: CameraImageAdjustments = CameraImageAdjustments()
     private var attachedSurface: Surface? = null
     private var wantStreaming: Boolean = false
+    /** Pré-aquecimento: sinal da câmera apareceu; captura já roda sem tela (ganha o tempo de abrir o overlay). */
+    private var prewarm: Boolean = false
     private var streamingActive: Boolean = false
     private var lastStartAttemptMs: Long = 0L
     private var consecutiveStartFailures: Int = 0
@@ -178,7 +180,9 @@ class Stk1160CameraController {
 
     /** Quer vídeo agora (ré/preview visível com superfície pronta). */
     val wantsVideo: Boolean
-        get() = synchronized(lock) { wantStreaming && attachedSurface != null }
+        get() = synchronized(lock) { shouldStreamLocked() }
+
+    private fun shouldStreamLocked(): Boolean = (wantStreaming && attachedSurface != null) || prewarm
 
     /**
      * Watchdog chamado a cada ciclo do monitor de sinal:
@@ -216,7 +220,7 @@ class Stk1160CameraController {
                 }
             }
 
-            val needsStart = wantStreaming && attachedSurface != null && !streamingActive && connection != null
+            val needsStart = shouldStreamLocked() && !streamingActive && connection != null
             if (!needsStart) return stats
             if (nowMs - lastStartAttemptMs < RETRY_INTERVAL_MS) return stats
 
@@ -335,6 +339,19 @@ class Stk1160CameraController {
         return rc != 0
     }
 
+    /**
+     * Liga a captura assim que o SAA7113 trava no sinal (câmera acabou de ligar com a ré), antes da
+     * confirmação e da tela existirem. Quando a tela chega, o último quadro já é desenhado na hora.
+     */
+    fun setPrewarm(enabled: Boolean) {
+        synchronized(lock) {
+            if (prewarm == enabled) return
+            prewarm = enabled
+            if (enabled) lastStartAttemptMs = 0L
+            syncStreamingLocked()
+        }
+    }
+
     fun setWantStreaming(want: Boolean) {
         synchronized(lock) {
             wantStreaming = want
@@ -348,6 +365,9 @@ class Stk1160CameraController {
             if (streamingActive) {
                 if (surface != null) {
                     Stk1160NativeBridge.nativeUpdateSurface(surface)
+                } else if (prewarm) {
+                    // Tela fechou mas o sinal continua: solta a janela e segue capturando
+                    Stk1160NativeBridge.nativeUpdateSurface(null)
                 } else {
                     Stk1160NativeBridge.nativeStopStreaming()
                     streamingActive = false
@@ -412,7 +432,7 @@ class Stk1160CameraController {
                 colorOnly = false
             )
             Log.i(TAG, "Troca de geometria (${standard.width}x${standard.height}): mode=$mode std=$standard rc=$rc")
-            if (wasStreaming && wantStreaming && attachedSurface != null) {
+            if (wasStreaming && shouldStreamLocked()) {
                 lastStartAttemptMs = 0L
                 syncStreamingLocked()
             }
@@ -478,7 +498,7 @@ class Stk1160CameraController {
     private fun syncStreamingLocked() {
         val conn = connection ?: return
         val surface = attachedSurface
-        val shouldStream = wantStreaming && surface != null
+        val shouldStream = shouldStreamLocked()
 
         if (shouldStream && !streamingActive) {
             lastStartAttemptMs = System.currentTimeMillis()
@@ -669,6 +689,7 @@ class UvcUsbCameraSource(
     }
 
     fun onCameraDetached() {
+        stk1160Controller.setPrewarm(false)
         lastSyncedStatus = null
         consecutiveI2cErrors = 0
         initErrorMessage = null
@@ -821,6 +842,12 @@ class UvcUsbCameraSource(
                     colorProbeAttemptedForLock = false
                 }
 
+                // Sinal apareceu = ré engatada: começa a capturar já, em paralelo com a confirmação e a
+                // abertura da tela. Segura alguns segundos após perder o sinal (piscadas na manobra).
+                stk1160Controller.setPrewarm(
+                    hasDirectLock || (lastLockSeenMs != 0L && nowMs - lastLockSeenMs < PREWARM_HOLD_MS)
+                )
+
                 // Detecção automática de padrão de vídeo (NTSC / PAL-M / PAL-N / PAL) no modo Automático
                 if (st != null && hasDirectLock && preferredStandardMode == CameraVideoStandardMode.AUTO) {
                     val prevStd = standardDetector.activeStandard
@@ -921,6 +948,7 @@ class UvcUsbCameraSource(
         const val I2C_ERRORS_LIMIT_WHILE_STREAMING = 25 // ~3,5 s a 140 ms por ciclo
         const val STREAM_STARTUP_GRACE_MS = 2_500L
         const val COLOR_PROBE_DELAY_MS = 700L
+        const val PREWARM_HOLD_MS = 3_000L
     }
 
     private fun computeGridStats(grid: LumaGrid): Pair<Double, Double> {

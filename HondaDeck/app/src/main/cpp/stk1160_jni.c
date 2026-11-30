@@ -1124,6 +1124,9 @@ Java_com_autodeck_headunit_hardware_Stk1160NativeBridge_nativeStartStreaming(
         g_ctx.last_good_w = width;
         g_ctx.last_good_h = height;
     }
+    /* Quadro de uma ré anterior não pode aparecer quando a tela abrir (pré-aquecimento):
+     * só vale o que chegar desta captura. */
+    g_ctx.has_good_frame = 0;
     pthread_mutex_unlock(&g_frame_lock);
 
     atomic_store(&g_ctx.stalled, 0);

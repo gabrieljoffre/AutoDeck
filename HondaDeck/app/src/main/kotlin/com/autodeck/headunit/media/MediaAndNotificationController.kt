@@ -163,11 +163,14 @@ class MediaAndNotificationController private constructor(private val appContext:
     }
 
     private val activeSessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+        // Spotify abriu/começou a tocar: conecta o controle na hora, sem esperar a próxima tentativa
+        if (controllers.orEmpty().any { it.packageName == "com.spotify.music" }) spotify.reconnectNow()
         bindBestController(controllers.orEmpty())
     }
 
     private val spotifyBroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action?.startsWith("com.spotify.music") == true) spotify.reconnectNow()
             when (intent.action) {
                 "com.spotify.music.metadatachanged",
                 "com.android.music.metachanged" -> {

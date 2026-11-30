@@ -59,6 +59,20 @@ class SpotifyRemoteBridge(
     private var connectStartedAtMs = 0L
     private var watchdogRunning = false
 
+    /** Tentativa em andamento (o SDK às vezes nunca responde: cada tentativa tem prazo próprio). */
+    private var attemptId = 0
+    private var attemptInFlight = false
+    private val attemptTimeout = Runnable {
+        if (attemptInFlight && !isConnected) {
+            Log.w(TAG, "Spotify não respondeu em ${ATTEMPT_TIMEOUT_MS / 1000}s; nova tentativa.")
+            attemptInFlight = false
+            attemptId++ // resposta atrasada desta tentativa é ignorada
+            lastFailure = "sem resposta do app Spotify"
+            _status.value = SpotifyLinkStatus.FAILED
+            scheduleRetry()
+        }
+    }
+
     /** Última causa de falha (para diagnóstico e texto na interface). */
     @Volatile
     var lastFailure: String = ""
@@ -73,8 +87,8 @@ class SpotifyRemoteBridge(
                 when {
                     // Conexão caiu sem aviso (Spotify fechado/atualizado/sem rede)
                     r != null && !r.isConnected -> handleDisconnected("conexão perdida")
-                    // Tentativa travada em "Conectando…"
-                    st == SpotifyLinkStatus.CONNECTING && r == null &&
+                    // Tentativa travada em "Conectando…" (rede de segurança além do prazo por tentativa)
+                    st == SpotifyLinkStatus.CONNECTING && r == null && !attemptInFlight &&
                         SystemClock.elapsedRealtime() - connectStartedAtMs > CONNECT_TIMEOUT_MS -> {
                         Log.w(TAG, "Conexão com o Spotify travou; tentando de novo.")
                         scheduleRetry(immediate = true)
@@ -102,7 +116,7 @@ class SpotifyRemoteBridge(
         scheduleRetry(immediate = true)
     }
 
-    /** Agenda nova tentativa automática com recuo progressivo (2 s, 5 s, 10 s, 20 s, 30 s). */
+    /** Agenda nova tentativa automática com recuo curto (1 s, 2 s, 4 s, 6 s e depois a cada 10 s). */
     private fun scheduleRetry(immediate: Boolean = false) {
         if (retryScheduled) return
         val ctx = appContext ?: return
@@ -136,12 +150,19 @@ class SpotifyRemoteBridge(
 
     private fun connectInternal(context: Context, interactive: Boolean) {
         if (isConnected) return
+        // Não empilha conexões: o SDK com duas tentativas abertas costuma não completar nenhuma
+        if (attemptInFlight && !interactive) return
         if (!SpotifyAppRemote.isSpotifyInstalled(context)) {
             _status.value = SpotifyLinkStatus.NOT_INSTALLED
             return
         }
         _status.value = SpotifyLinkStatus.CONNECTING
         connectStartedAtMs = SystemClock.elapsedRealtime()
+        val myAttempt = ++attemptId
+        attemptInFlight = true
+        handler.removeCallbacks(attemptTimeout)
+        // Com a tela de autorização aberta o usuário pode demorar: prazo maior
+        handler.postDelayed(attemptTimeout, if (interactive) ATTEMPT_TIMEOUT_INTERACTIVE_MS else ATTEMPT_TIMEOUT_MS)
         val params = ConnectionParams.Builder(com.autodeck.headunit.data.BakedKeys.spotifyClientId)
             .setRedirectUri(BuildConfig.SPOTIFY_REDIRECT_URI)
             // Tentativas automáticas em segundo plano não devem abrir a tela de autorização sozinhas
@@ -150,6 +171,10 @@ class SpotifyRemoteBridge(
         runCatching {
             SpotifyAppRemote.connect(context, params, object : Connector.ConnectionListener {
                 override fun onConnected(appRemote: SpotifyAppRemote) {
+                    handler.removeCallbacks(attemptTimeout)
+                    attemptInFlight = false
+                    val old = remote
+                    if (old != null && old !== appRemote) runCatching { SpotifyAppRemote.disconnect(old) }
                     remote = appRemote
                     retryAttempt = 0
                     lastFailure = ""
@@ -169,6 +194,9 @@ class SpotifyRemoteBridge(
                 }
 
                 override fun onFailure(throwable: Throwable) {
+                    if (myAttempt != attemptId) return // tentativa já vencida pelo prazo
+                    handler.removeCallbacks(attemptTimeout)
+                    attemptInFlight = false
                     val kind = throwable.javaClass.simpleName
                     Log.w(TAG, "Spotify App Remote falhou: $kind: ${throwable.message}", throwable)
                     remote = null
@@ -192,6 +220,8 @@ class SpotifyRemoteBridge(
                 }
             })
         }.onFailure {
+            handler.removeCallbacks(attemptTimeout)
+            attemptInFlight = false
             Log.w(TAG, "Exceção ao conectar no Spotify: ${it.message}", it)
             lastFailure = it.javaClass.simpleName
             _status.value = SpotifyLinkStatus.FAILED
@@ -212,6 +242,8 @@ class SpotifyRemoteBridge(
     }
 
     fun disconnect() {
+        handler.removeCallbacks(attemptTimeout)
+        attemptInFlight = false
         remote?.let { SpotifyAppRemote.disconnect(it) }
         remote = null
         if (isConfigured) _status.value = SpotifyLinkStatus.CONNECTING
@@ -219,11 +251,14 @@ class SpotifyRemoteBridge(
 
     /** Tenta reconectar já (usado quando o app volta ao primeiro plano ou o Spotify abre). */
     fun reconnectNow() {
-        val ctx = appContext ?: return
-        if (!isConfigured || isConnected) return
-        if (_status.value == SpotifyLinkStatus.NEEDS_AUTH) return
-        retryAttempt = 0
-        connectInternal(ctx, interactive = false)
+        // Pode vir de broadcast/listener de sessões: tudo do SDK roda na thread principal
+        handler.post {
+            val ctx = appContext ?: return@post
+            if (!isConfigured || isConnected) return@post
+            if (_status.value == SpotifyLinkStatus.NEEDS_AUTH) return@post
+            retryAttempt = 0
+            connectInternal(ctx, interactive = false)
+        }
     }
 
     fun play(uri: String) = remote?.playerApi?.play(uri)
@@ -295,9 +330,11 @@ class SpotifyRemoteBridge(
 
     companion object {
         private const val TAG = "SpotifyRemoteBridge"
-        private const val WATCHDOG_INTERVAL_MS = 15_000L
+        private const val WATCHDOG_INTERVAL_MS = 5_000L
         private const val CONNECT_TIMEOUT_MS = 20_000L
-        private val RETRY_DELAYS_MS = longArrayOf(2_000L, 5_000L, 10_000L, 20_000L, 30_000L)
+        private const val ATTEMPT_TIMEOUT_MS = 8_000L
+        private const val ATTEMPT_TIMEOUT_INTERACTIVE_MS = 45_000L
+        private val RETRY_DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L, 6_000L, 10_000L)
         val isConfigured: Boolean get() = com.autodeck.headunit.data.BakedKeys.spotifyClientId.isNotBlank()
     }
 }
