@@ -911,8 +911,10 @@ function buildVehicle(root) {
     const args = { liters, full: fullTank };
     const price = parseDecimal(priceIn.value);
     if (price > 0) args.price = price;
-    const km = parseDecimal(kmIn.value);
-    if (km > 0) args.odometer = Math.round(km);
+    // Km do painel é sempre inteiro: "276.308", "276,308" e "276 308" viram 276308
+    // (antes o ponto de milhar fazia virar 276 km e estragava o cálculo de consumo)
+    const km = Number(String(kmIn.value || '').replace(/\D/g, ''));
+    if (km > 0) args.odometer = km;
     sendCommand('fuel.log', args);
     litersIn.value = '';
     priceIn.value = '';
