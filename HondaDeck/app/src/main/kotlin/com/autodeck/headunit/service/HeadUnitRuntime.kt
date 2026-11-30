@@ -1937,6 +1937,7 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
         fuelLogStore.save(entries)
 
         if (fullTank) markTankFull() else addFuelLiters(liters)
+        odometerKm?.let { updateOdometer(it.toLong()) }
 
         val cfg = _uiState.value.config
         val summary = FuelLogCalculator.summarize(entries, cfg.fuelCalibrationFactor, entry.timestampMs)
@@ -1973,6 +1974,13 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
         bits += "gasto nos últimos 30 dias ${"%.2f".format(s.spentLast30Days)} reais"
         s.lastPricePerLiter?.let { bits += "último preço ${"%.2f".format(it)} reais o litro" }
         return bits.joinToString("; ")
+    }
+
+    /** Registra o km do painel (Configurações → Veículo ou junto do abastecimento). */
+    fun updateOdometer(km: Long): Boolean {
+        if (km < 1_000L || km > 2_000_000L) return false
+        updateConfig { it.copy(odometerKm = km, odometerUpdatedAtMs = System.currentTimeMillis()) }
+        return true
     }
 
     fun setTransmissionType(type: TransmissionType) {

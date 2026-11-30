@@ -921,6 +921,21 @@ function buildVehicle(root) {
     kmIn.value = '';
   };
 
+  // Hodômetro (km do painel, informado à mão: o Civic 2005 não manda pelo OBD)
+  const odoValue = el('span', { style: 'font-size:28px;font-weight:700;letter-spacing:0.02em', 'data-test': 'odometer-value' }, '--');
+  const odoDate = el('span', { className: 'settings-sub' }, '');
+  const odoIn = textInput({ inputmode: 'numeric', placeholder: 'Km atual do painel', 'data-test': 'odometer-input' });
+  const saveOdo = () => {
+    const km = String(odoIn.value || '').replace(/\D/g, '');
+    if (!km) {
+      showToast('Digite o km do painel', 'error');
+      odoIn.focus();
+      return;
+    }
+    sendCommand('settings.set', { key: 'odometerKm', value: km });
+    odoIn.value = '';
+  };
+
   // Manutenção
   const maintList = el('div', { 'data-test': 'settings-maintenance', style: 'display:flex;flex-direction:column;gap:8px' });
 
@@ -943,6 +958,16 @@ function buildVehicle(root) {
       kicker('FALHAS (DTC)'),
       dtcList,
       el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, readBtn, clearBtn)
+    ),
+    el(
+      'div',
+      { className: 'settings-card-block' },
+      kicker('QUILOMETRAGEM'),
+      el('div', { style: 'display:flex;flex-direction:column;gap:2px' }, odoValue, odoDate),
+      el('div', { className: 'form-grid-equal' },
+        field('Atualizar km', odoIn),
+        el('div', { style: 'display:flex;align-items:flex-end' },
+          el('button', { className: 'btn-accent-sm', type: 'button', 'data-test': 'odometer-save', onClick: saveOdo }, 'Salvar km')))
     ),
     el('div', { className: 'settings-card-block' }, kicker('TANQUE'), tankInfo, tankBtns),
     el(
@@ -997,6 +1022,16 @@ function buildVehicle(root) {
     readBtn.disabled = Boolean(s.vehicle.dtcBusy);
     readBtn.textContent = s.vehicle.dtcBusy ? 'Lendo…' : 'Ler falhas';
     if (clearBtn.resetConfirm) clearBtn.resetConfirm();
+  });
+  reg(tabUpdaters, (s) => `${s.settings.odometerKm}|${s.settings.odometerUpdatedAtMs}`, (s) => {
+    const km = Number(s.settings.odometerKm || 0);
+    odoValue.textContent = km > 0 ? `${Math.round(km).toLocaleString('pt-BR')} km` : '--';
+    const at = Number(s.settings.odometerUpdatedAtMs || 0);
+    odoDate.textContent = at > 0
+      ? `Registrado em ${new Date(at).toLocaleDateString('pt-BR')}`
+      : '';
+    // Sugere o último km no campo do abastecimento
+    kmIn.placeholder = km > 0 ? `Km do painel (último: ${Math.round(km).toLocaleString('pt-BR')})` : 'Km do painel (opcional)';
   });
   reg(tabUpdaters, (s) => `${s.vehicle.tankLiters}|${s.vehicle.tankPct}`, (s) => {
     tankInfo.textContent = `${fmtNum(s.vehicle.tankLiters, 1)} L · ${Math.round(s.vehicle.tankPct)}%`;

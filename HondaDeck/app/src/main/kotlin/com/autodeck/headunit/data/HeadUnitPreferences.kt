@@ -90,6 +90,9 @@ data class HeadUnitConfig(
     val alertThresholds: AlertThresholds = AlertThresholds(),
     val tripDistanceKm: Double = 0.0,
     val tripFuelLiters: Double = 0.0,
+    /** Km do painel informado pelo motorista (o Civic 2005 não envia o hodômetro pelo OBD). */
+    val odometerKm: Long = DEFAULT_ODOMETER_KM,
+    val odometerUpdatedAtMs: Long = DEFAULT_ODOMETER_AT_MS,
     // Interface Web (Órbita)
     val accentColor: String = "#22D3EE",
     val introMode: String = "ANIMATION",
@@ -97,6 +100,10 @@ data class HeadUnitConfig(
     val spotifyShowPlaylists: Boolean = true,
     val spotifyShowRecent: Boolean = true
 )
+
+/** Km do painel informado em 30/11/2026 (ponto de partida até o primeiro registro no tablet). */
+const val DEFAULT_ODOMETER_KM = 276_308L
+const val DEFAULT_ODOMETER_AT_MS = 1_796_050_800_000L
 
 class HeadUnitPreferences(context: Context) {
 
@@ -194,6 +201,8 @@ class HeadUnitPreferences(context: Context) {
             ),
             tripDistanceKm = prefs.getFloat(KEY_TRIP_DIST_KM, 0f).toDouble(),
             tripFuelLiters = prefs.getFloat(KEY_TRIP_FUEL_L, 0f).toDouble(),
+            odometerKm = prefs.getLong(KEY_ODOMETER_KM, DEFAULT_ODOMETER_KM),
+            odometerUpdatedAtMs = prefs.getLong(KEY_ODOMETER_AT_MS, DEFAULT_ODOMETER_AT_MS),
             accentColor = (prefs.getString(KEY_ACCENT_COLOR, "#22D3EE") ?: "#22D3EE").ifBlank { "#22D3EE" },
             introMode = when ((prefs.getString(KEY_INTRO_MODE, "ANIMATION") ?: "ANIMATION").uppercase()) {
                 "VIDEO" -> "VIDEO"
@@ -298,6 +307,8 @@ class HeadUnitPreferences(context: Context) {
 
             putFloat(KEY_TRIP_DIST_KM, config.tripDistanceKm.toFloat())
             putFloat(KEY_TRIP_FUEL_L, config.tripFuelLiters.toFloat())
+            putLong(KEY_ODOMETER_KM, config.odometerKm)
+            putLong(KEY_ODOMETER_AT_MS, config.odometerUpdatedAtMs)
             putString(KEY_ACCENT_COLOR, config.accentColor)
             putString(KEY_INTRO_MODE, config.introMode)
             putString(KEY_MAP_THEME, config.mapTheme)
@@ -387,6 +398,8 @@ class HeadUnitPreferences(context: Context) {
         const val KEY_VIRTUAL_TANK_REM_L = "virtual_tank_rem_l"
         const val KEY_ACCENT_COLOR = "accent_color"
         const val KEY_INTRO_MODE = "intro_mode"
+        const val KEY_ODOMETER_KM = "odometer_km"
+        const val KEY_ODOMETER_AT_MS = "odometer_at_ms"
         const val KEY_MAP_THEME = "map_theme"
         const val KEY_SPOTIFY_SHOW_PLAYLISTS = "spotify_show_playlists"
         const val KEY_SPOTIFY_SHOW_RECENT = "spotify_show_recent"

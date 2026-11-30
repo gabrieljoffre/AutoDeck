@@ -480,6 +480,8 @@ object StateDto {
             put("accentOptions", JSONArray(ACCENT_OPTIONS))
             put("introMode", ui.config.introMode)
             put("bootSplashTrigger", ui.bootSplashTrigger)
+            put("odometerKm", ui.config.odometerKm)
+            put("odometerUpdatedAtMs", ui.config.odometerUpdatedAtMs)
             put("mapTheme", ui.config.mapTheme)
             put("spotifyShowPlaylists", ui.config.spotifyShowPlaylists)
             put("spotifyShowRecent", ui.config.spotifyShowRecent)
