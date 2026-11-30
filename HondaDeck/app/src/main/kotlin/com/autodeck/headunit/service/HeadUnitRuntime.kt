@@ -260,6 +260,19 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
     private val simulatedCamera = SimulatedCameraSource()
     private val usbCamera = UvcUsbCameraSource(appContext, usbHubCoordinator)
 
+    /** Internet do tablet (roteador do celular): online, Wi-Fi sem dados ou desligado. */
+    val networkMonitor = NetworkStatusMonitor(appContext)
+
+    /** Momento em que o app subiu: o painel "Iniciando" e as tentativas rápidas contam a partir daqui. */
+    val startedAtElapsedMs: Long = android.os.SystemClock.elapsedRealtime()
+
+    /** Acorda a espera entre tentativas do OBD (ignição ligou, carregador conectou, botão Conectar). */
+    private val obdKick = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    /** Até quando as tentativas do OBD ficam curtas (logo após ligar o carro o ELM327 demora a subir). */
+    @Volatile
+    private var obdFastRetryUntilMs: Long = startedAtElapsedMs + OBD_FAST_RETRY_WINDOW_MS
+
     private var obdTransport: ObdTransport? = null
     private var obdJob: Job? = null
     private var cameraJob: Job? = null
@@ -312,6 +325,7 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
         ignitionMonitor.start()
         phoneLinkClient.start()
         observeAllFlows()
+        observeNetwork()
         startCameraSignalMonitoring(loadedConfig.useSimulatedCamera)
 
         if (loadedConfig.setupCompleted && loadedConfig.autoConnectOnLaunch) {
@@ -411,8 +425,57 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
     }
 
     fun onPowerConnectionChanged(connected: Boolean) {
+        val wasConnected = coordinator.state.powerConnected
         coordinator.updatePowerConnected(connected)
         publishState()
+        if (connected && !wasConnected) kickObdRetry()
+    }
+
+    /** Volta a tentar o OBD em ritmo rápido e interrompe a espera atual (até 60 s). */
+    private fun kickObdRetry() {
+        obdFastRetryUntilMs = android.os.SystemClock.elapsedRealtime() + OBD_FAST_RETRY_WINDOW_MS
+        obdKick.trySend(Unit)
+    }
+
+    /** Espera entre tentativas do OBD; termina antes se [kickObdRetry] for chamado. */
+    private suspend fun waitBeforeObdRetry(attempt: Int) {
+        val fast = android.os.SystemClock.elapsedRealtime() < obdFastRetryUntilMs
+        val waitMs = ObdPollingPlanner.reconnectDelayMs(attempt, coordinator.state.powerConnected, fast)
+        kotlinx.coroutines.withTimeoutOrNull(waitMs) { obdKick.receive() }
+    }
+
+    /**
+     * Internet do celular: quando volta (dados móveis ligados depois do roteador, por exemplo),
+     * reconecta Spotify e recarrega o que depende da rede, sem esperar os ciclos normais.
+     */
+    private fun observeNetwork() {
+        networkMonitor.start()
+        scope.launch {
+            var wasOnline = networkMonitor.state.value.internet
+            networkMonitor.state.collect { st ->
+                if (st.internet && !wasOnline) {
+                    android.util.Log.i("HeadUnitRuntime", "Internet voltou: reconectando Spotify e serviços")
+                    onInternetAvailable()
+                }
+                wasOnline = st.internet
+            }
+        }
+        // Alguns tablets não avisam quando a rede é validada: confere a cada 5 s
+        scope.launch {
+            while (isActive) {
+                delay(5_000L)
+                networkMonitor.refresh()
+            }
+        }
+    }
+
+    private suspend fun onInternetAvailable() {
+        withContext(Dispatchers.Main) {
+            if (!mediaController.spotify.isConnected) mediaController.spotify.reconnectNow()
+            mediaController.connect.refreshNow()
+        }
+        if (_uiState.value.spotifyStatus == SpotifyLinkStatus.CONNECTED) refreshSpotifyPlaylists()
+        com.autodeck.headunit.update.AppUpdater.check(quiet = true)
     }
 
     fun onIgnitionBluetoothDeviceEvent(mac: String, name: String, connected: Boolean) {
@@ -444,6 +507,8 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
         }
         if (cfg.autoConnectOnLaunch && obdJob?.isActive != true) {
             startObdLoop()
+        } else {
+            kickObdRetry()
         }
         if (cfg.autoWarmupMusicOnIgnition) {
             mediaController.warmupPreferredMusicApp(autoPlay = cfg.autoPlayMusicOnIgnition)
@@ -806,7 +871,10 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
 
             // Token vencido (dura ~1 h): renova pela tela do Spotify, no máximo a cada 10 min
             val now = System.currentTimeMillis()
-            if (missingToken && now - spotifyWebAuthAskedAtMs > 10 * 60_000L) {
+            // Sem internet a tela de autorização do Spotify falha e atrapalha: só pede com rede
+            if (missingToken && networkMonitor.state.value.internet &&
+                now - spotifyWebAuthAskedAtMs > 10 * 60_000L
+            ) {
                 spotifyWebAuthAskedAtMs = now
                 withContext(Dispatchers.Main) { requestSpotifyWebAuth() }
             }
@@ -824,6 +892,7 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
             val now = System.currentTimeMillis()
             val foreground = _uiState.value.isAppInForeground
             if (foreground &&
+                networkMonitor.state.value.internet &&
                 spotifyWeb.wasAuthorizedBefore &&
                 spotifyWeb.msUntilExpiry < 3 * 60_000L &&
                 now - spotifyWebAuthAskedAtMs > 5 * 60_000L
@@ -1727,6 +1796,8 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
     fun connectObdNow() {
         if (obdJob?.isActive != true) {
             startObdLoop()
+        } else {
+            kickObdRetry()
         }
     }
 
@@ -2191,7 +2262,7 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
                     coordinator.updateObdStatus(LinkStatus.ERROR)
                     _uiState.update { it.copy(obdMessage = "$err (nova tentativa)", obdCycleHz = 0.0) }
                     publishState()
-                    delay(ObdPollingPlanner.reconnectDelayMs(attempt++, coordinator.state.powerConnected))
+                    waitBeforeObdRetry(attempt++)
                     continue
                 }
 
@@ -2228,7 +2299,7 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
                     coordinator.updateObdStatus(LinkStatus.ERROR)
                     _uiState.update { it.copy(obdMessage = "ELM327 não respondeu", obdCycleHz = 0.0) }
                     publishState()
-                    delay(ObdPollingPlanner.reconnectDelayMs(attempt++, coordinator.state.powerConnected))
+                    waitBeforeObdRetry(attempt++)
                     continue
                 }
 
@@ -2421,7 +2492,7 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
                 coordinator.updateObdSnapshot(coordinator.state.obdSnapshot.copy(isStale = true))
                 _uiState.update { it.copy(obdCycleHz = 0.0) }
                 publishState()
-                delay(ObdPollingPlanner.reconnectDelayMs(attempt++, coordinator.state.powerConnected))
+                waitBeforeObdRetry(attempt++)
             }
         }
     }
@@ -2523,6 +2594,8 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
     companion object {
         private const val WEATHER_REFRESH_MS = 15 * 60_000L
         private const val WEATHER_RETRY_MS = 2 * 60_000L
+        /** Nos 3 primeiros minutos (após abrir o app ou ligar o carro) o OBD tenta a cada poucos segundos. */
+        private const val OBD_FAST_RETRY_WINDOW_MS = 3 * 60_000L
         private const val WEATHER_TICK_MS = 30_000L
         private const val KEY_SPOTIFY_RECENT_SEARCHES = "recent_searches_json"
         private const val MAX_SPOTIFY_RECENT_SEARCHES = 8

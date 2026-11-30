@@ -84,7 +84,24 @@ class WebBridge(
             }
         }
 
-        // 4) Eventos pontuais (toasts, respostas do copiloto, chegada de rota, openMode)
+        // 4) Internet do celular (ícone Wi-Fi e painel "Iniciando")
+        scope.launch {
+            runtime.networkMonitor.state.collect {
+                if (attached && uiReady) pushFullState(runtime.uiState.value)
+            }
+        }
+
+        // 5) Painel "Iniciando": reavalia a cada 2 s até sumir sozinho
+        scope.launch {
+            while (isActive && attached) {
+                delay(2_000L)
+                val elapsed = android.os.SystemClock.elapsedRealtime() - runtime.startedAtElapsedMs
+                if (elapsed > StateDto.STARTUP_PANEL_MAX_MS + 4_000L) break
+                if (uiReady) pushFullState(runtime.uiState.value)
+            }
+        }
+
+        // 6) Eventos pontuais (toasts, respostas do copiloto, chegada de rota, openMode)
         scope.launch {
             runtime.webEvents.collect { ev ->
                 if (!attached || !uiReady) return@collect
@@ -314,6 +331,7 @@ class WebBridge(
             "system.downloadOfflineMap" -> runtime.downloadOfflineMap()
             "system.update.check" -> com.autodeck.headunit.update.AppUpdater.check()
             "system.update.install" -> com.autodeck.headunit.update.AppUpdater.downloadAndInstall(activityContext)
+            "system.openSettings" -> openTabletSettings(args.optString("page"))
             "camera.toggle" -> runtime.toggleManualCameraPreview()
             "calendar.refresh" -> runtime.refreshCalendar(force = true)
             "calendar.requestPermission" -> runtime.requestCalendarPermission()
@@ -426,6 +444,8 @@ class WebBridge(
         val extras = WebExtras(
             nowEpochMs = System.currentTimeMillis(),
             wifiConnected = isWifiConnected(),
+            netState = runtime.networkMonitor.state.value.label,
+            startupElapsedMs = android.os.SystemClock.elapsedRealtime() - runtime.startedAtElapsedMs,
             appVersion = BuildConfig.VERSION_NAME,
             mapsJsApiKey = com.autodeck.headunit.data.BakedKeys.mapsJs,
             offlineMap = runtime.tileRouter.offlineMapInfo(),
@@ -445,6 +465,22 @@ class WebBridge(
             runCatching { webView.evaluateJavascript(script, null) }
                 .onFailure { err -> Log.w(TAG, "evaluateJavascript falhou: ${err.message}") }
         }
+    }
+
+    /** Abre as configurações do próprio tablet (Android): Wi-Fi, Bluetooth ou a tela principal. */
+    private fun openTabletSettings(page: String) {
+        val action = when (page.trim().lowercase()) {
+            "wifi" -> android.provider.Settings.ACTION_WIFI_SETTINGS
+            "bluetooth" -> android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+            else -> android.provider.Settings.ACTION_SETTINGS
+        }
+        val opened = listOf(action, android.provider.Settings.ACTION_SETTINGS).distinct().any { act ->
+            val intent = android.content.Intent(act).apply {
+                if (activityContext !is android.app.Activity) addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { activityContext.startActivity(intent) }.isSuccess
+        }
+        if (!opened) Log.w(TAG, "Não foi possível abrir as configurações do tablet ($page)")
     }
 
     private fun isWifiConnected(): Boolean {
@@ -527,6 +563,7 @@ class WebBridge(
             "system.downloadOfflineMap",
             "system.update.check",
             "system.update.install",
+            "system.openSettings",
             "camera.toggle",
             "calendar.refresh",
             "calendar.requestPermission"

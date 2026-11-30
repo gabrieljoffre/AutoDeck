@@ -5073,3 +5073,104 @@ button:active {
   pointer-events: none;
   z-index: 3;
 }
+
+/* ===== Atalhos para as configurações do tablet (ícones do topo) ===== */
+.status-btn {
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.status-btn:active {
+  transform: scale(0.94);
+}
+
+#status-android {
+  color: var(--text-secondary);
+}
+
+/* ===== Painel "Iniciando" (internet do celular, OBD e Spotify) ===== */
+.startup-panel {
+  position: fixed;
+  top: 84px;
+  right: 18px;
+  z-index: 60;
+  width: 360px;
+  padding: 12px 14px 10px;
+  border-radius: 16px;
+  background: rgba(10, 14, 20, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+.startup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.startup-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.startup-close {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-secondary);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.startup-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.startup-item {
+  display: grid;
+  grid-template-columns: 14px 78px 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.startup-item:first-child {
+  border-top: 0;
+}
+
+.startup-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+
+.startup-item.ok .startup-dot { background: var(--green); }
+.startup-item.warn .startup-dot { background: var(--yellow); }
+.startup-item.wait .startup-dot { background: var(--accent); animation: pulseSoft 1.2s ease-in-out infinite; }
+
+.startup-label {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.startup-detail {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.startup-item.warn .startup-detail { color: var(--yellow); }

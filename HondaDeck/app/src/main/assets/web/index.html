@@ -56,17 +56,18 @@
             <path d="M10.5 18h3"></path>
           </svg>
         </button>
-        <span id="status-wifi" class="status-pill" role="img" aria-label="Wi-Fi">
+        <button id="status-wifi" class="status-pill status-btn" type="button" data-test="status-wifi" aria-label="Wi-Fi · toque para abrir as configurações de Wi-Fi do tablet" title="Wi-Fi do tablet">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"></path>
             <circle cx="12" cy="19.5" r="1" fill="currentColor"></circle>
           </svg>
-        </span>
-        <span id="status-bt" class="status-pill" role="img" aria-label="Bluetooth">
+          <span id="status-wifi-tag" class="status-mini-tag hidden">!</span>
+        </button>
+        <button id="status-bt" class="status-pill status-btn" type="button" data-test="status-bt" aria-label="Bluetooth · toque para abrir as configurações de Bluetooth do tablet" title="Bluetooth do tablet">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M7 7l10 10-5 5V2l5 5L7 17"></path>
           </svg>
-        </span>
+        </button>
         <span id="status-obd" class="status-pill" role="img" aria-label="OBD2">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M2.5 7h19l-2 10h-15z"></path>
@@ -74,8 +75,23 @@
           </svg>
           <span id="status-obd-tag" class="status-mini-tag hidden">SIM</span>
         </span>
+        <button id="status-android" class="status-pill status-btn" type="button" data-test="status-android" aria-label="Abrir as configurações do tablet (Android)" title="Configurações do tablet">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
       </div>
     </header>
+
+    <!-- Painel "Iniciando": internet do celular, OBD e Spotify nos primeiros minutos -->
+    <div id="startup-panel" class="startup-panel hidden" role="status" aria-live="polite" data-test="startup-panel">
+      <div class="startup-head">
+        <span class="startup-title">Iniciando</span>
+        <button id="startup-close" class="startup-close" type="button" aria-label="Fechar painel de inicialização">×</button>
+      </div>
+      <ul id="startup-list" class="startup-list"></ul>
+    </div>
 
     <!-- ÁREA CENTRAL DE MODOS -->
     <main id="stage-area" class="stage-area">

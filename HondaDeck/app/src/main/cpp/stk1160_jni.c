@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -96,6 +97,25 @@ static pthread_mutex_t g_stream_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_frame_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_luma_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/*
+ * Thread de desenho separada da thread USB: a USB só copia o quadro novo e avisa;
+ * o desenho pega sempre o MAIS RECENTE (quadros intermediários são pulados).
+ * Antes o desenho rodava dentro da thread USB e, enquanto convertia a imagem,
+ * os pacotes ISO se perdiam — campos descartados e imagem atrasada/travando.
+ */
+static pthread_mutex_t g_render_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_render_cond = PTHREAD_COND_INITIALIZER;
+static int g_render_pending = 0;
+static int g_render_running = 0;
+static int g_render_thread_active = 0;
+static pthread_t g_render_thread;
+static uint8_t g_render_work[MAX_FRAME_BYTES];
+
+static void raise_thread_priority(int nice_value) {
+    /* No Android cada thread tem seu próprio "nice"; falha é inofensiva. */
+    setpriority(PRIO_PROCESS, 0, nice_value);
+}
+
 static struct {
     atomic_bool running;
     atomic_bool stalled;
@@ -121,6 +141,7 @@ static struct {
     uint8_t last_good_uyvy[MAX_FRAME_BYTES];
     int last_good_w;
     int last_good_h;
+    int last_good_anchor;
     int has_good_frame;
     uint8_t last_luma192[192];
     size_t frame_pos;
@@ -154,6 +175,7 @@ static struct {
     .window = NULL,
     .last_good_w = 0,
     .last_good_h = 0,
+    .last_good_anchor = 0,
     .has_good_frame = 0,
     .frame_pos = 0,
     .synced_to_field = 0,
@@ -401,7 +423,8 @@ static void duplicate_single_field_in_place(uint8_t *uyvy, int width, int height
  * Converte UYVY (Cb, Y0, Cr, Y1) para RGBA_8888 com desentrelaçamento adaptativo
  * (bob interpolado quando há movimento entre campos, filtro vertical 1-2-1 em áreas estáticas).
  */
-static void render_uyvy_frame_to_window(const uint8_t *uyvy, int width, int height) {
+static void render_uyvy_frame_to_window(const uint8_t *uyvy, int width, int height, int anchor_field) {
+    const int anchor = anchor_field ? 1 : 0;
     const size_t frame_bytes = (size_t) width * (size_t) height * 2;
     if (is_uyvy_buffer_all_zero(uyvy, frame_bytes)) {
         return;
@@ -435,8 +458,8 @@ static void render_uyvy_frame_to_window(const uint8_t *uyvy, int width, int heig
             const uint8_t *row_curr = uyvy + (size_t) y * (size_t) src_stride;
             uint32_t *dst = ((uint32_t *) buf.bits) + (size_t) y * (size_t) buf.stride;
 
-            if ((y & 1) == 0 || copy_h < 2) {
-                /* Linhas pares (campo 0) preservadas como âncora sem tremor vertical */
+            if ((y & 1) == anchor || copy_h < 2) {
+                /* Linhas do campo mais recente (âncora) vão direto: é o que a câmera vê AGORA */
                 const uint8_t *src = row_curr;
                 for (int x = 0; x + 1 < copy_w; x += 2) {
                     int u = (int) src[0] - 128;
@@ -463,9 +486,10 @@ static void render_uyvy_frame_to_window(const uint8_t *uyvy, int width, int heig
                     dst[x + 1] = 0xFF000000U | ((uint32_t) b1 << 16) | ((uint32_t) g1 << 8) | (uint32_t) r1;
                 }
             } else {
-                /* Linhas ímpares (campo 1): bob em movimento / blend 1-2-1 em áreas estáticas */
-                const uint8_t *row_prev = uyvy + (size_t) (y - 1) * (size_t) src_stride;
-                const int next_y = (y + 1 < height) ? (y + 1) : (height - 1);
+                /* Campo anterior: bob (interpola do campo novo) em movimento / blend 1-2-1 em áreas estáticas */
+                const int prev_y = (y > 0) ? (y - 1) : ((y + 1 < height) ? (y + 1) : y);
+                const uint8_t *row_prev = uyvy + (size_t) prev_y * (size_t) src_stride;
+                const int next_y = (y + 1 < height) ? (y + 1) : prev_y;
                 const uint8_t *row_next = uyvy + (size_t) next_y * (size_t) src_stride;
 
                 for (int x = 0; x + 1 < copy_w; x += 2) {
@@ -572,17 +596,30 @@ static void process_stk1160_packet(const uint8_t *p, int len, int stream_w, int 
                         memcpy(g_ctx.last_good_uyvy, g_ctx.staging_uyvy, frame_bytes);
                         g_ctx.last_good_w = stream_w;
                         g_ctx.last_good_h = stream_h;
+                        g_ctx.last_good_anchor = g_ctx.current_field;
                         g_ctx.has_good_frame = 1;
                         pthread_mutex_unlock(&g_frame_lock);
 
                         atomic_store(&g_ctx.last_frame_mono_ms, mono_time_ms());
                         atomic_fetch_add(&g_ctx.frames_rendered, 1);
-                        render_uyvy_frame_to_window(g_ctx.last_good_uyvy, stream_w, stream_h);
+
+                        pthread_mutex_lock(&g_render_lock);
+                        const int render_async = g_render_thread_active;
+                        if (render_async) {
+                            g_render_pending = 1;
+                            pthread_cond_signal(&g_render_cond);
+                        }
+                        pthread_mutex_unlock(&g_render_lock);
+                        if (!render_async) {
+                            /* Sem thread de desenho (falhou ao criar): desenha aqui mesmo */
+                            render_uyvy_frame_to_window(g_ctx.last_good_uyvy, stream_w, stream_h,
+                                                        g_ctx.current_field);
+                        }
                     } else {
                         atomic_fetch_add(&g_ctx.frames_dropped, 1);
                     }
-                    g_ctx.field0_ready = 0;
-                    g_ctx.field1_ready = 0;
+                    /* Os dois campos continuam válidos: a cada campo novo (60/s) a tela
+                     * é atualizada, em vez de esperar o par completo (30/s). */
                 }
             } else {
                 uint64_t drops = atomic_fetch_add(&g_ctx.frames_dropped, 1) + 1;
@@ -649,8 +686,69 @@ static void process_stk1160_packet(const uint8_t *p, int len, int stream_w, int 
     }
 }
 
+static void *render_thread_main(void *arg) {
+    (void) arg;
+    raise_thread_priority(-8);
+    for (;;) {
+        pthread_mutex_lock(&g_render_lock);
+        while (g_render_running && !g_render_pending) {
+            pthread_cond_wait(&g_render_cond, &g_render_lock);
+        }
+        if (!g_render_running) {
+            pthread_mutex_unlock(&g_render_lock);
+            break;
+        }
+        g_render_pending = 0;
+        pthread_mutex_unlock(&g_render_lock);
+
+        int w, h, anchor, ok;
+        pthread_mutex_lock(&g_frame_lock);
+        w = g_ctx.last_good_w;
+        h = g_ctx.last_good_h;
+        anchor = g_ctx.last_good_anchor;
+        ok = g_ctx.has_good_frame && w > 0 && h > 0 && (size_t) w * (size_t) h * 2 <= MAX_FRAME_BYTES;
+        if (ok) {
+            memcpy(g_render_work, g_ctx.last_good_uyvy, (size_t) w * (size_t) h * 2);
+        }
+        pthread_mutex_unlock(&g_frame_lock);
+
+        if (ok) {
+            render_uyvy_frame_to_window(g_render_work, w, h, anchor);
+        }
+    }
+    return NULL;
+}
+
+static void stop_render_thread(void) {
+    pthread_mutex_lock(&g_render_lock);
+    const int active = g_render_thread_active;
+    g_render_running = 0;
+    g_render_pending = 0;
+    g_render_thread_active = 0;
+    pthread_cond_broadcast(&g_render_cond);
+    pthread_mutex_unlock(&g_render_lock);
+    if (active) {
+        pthread_join(g_render_thread, NULL);
+    }
+}
+
+static void start_render_thread(void) {
+    stop_render_thread();
+    pthread_mutex_lock(&g_render_lock);
+    g_render_running = 1;
+    g_render_pending = 0;
+    if (pthread_create(&g_render_thread, NULL, render_thread_main, NULL) == 0) {
+        g_render_thread_active = 1;
+    } else {
+        g_render_running = 0;
+        LOGE("Thread de desenho não iniciou");
+    }
+    pthread_mutex_unlock(&g_render_lock);
+}
+
 static void *iso_stream_thread(void *arg) {
     (void) arg;
+    raise_thread_priority(-10);
     const int fd = g_ctx.usb_fd;
     const int pkt_size = g_ctx.iso_packet_size;
     const int stream_w = g_ctx.width;
@@ -879,6 +977,7 @@ static void stop_streaming_internal(void) {
     if (was_active) {
         pthread_join(tid, NULL);
     }
+    stop_render_thread();
     atomic_store(&g_ctx.luma_valid, 0);
 }
 
@@ -1133,6 +1232,8 @@ Java_com_autodeck_headunit_hardware_Stk1160NativeBridge_nativeStartStreaming(
     atomic_store(&g_ctx.last_frame_mono_ms, 0);
     atomic_store(&g_ctx.running, 1);
 
+    start_render_thread();
+
     /* pthread_create devolve o código de erro e NÃO altera errno. */
     int create_err = pthread_create(&g_ctx.iso_thread, NULL, iso_stream_thread, NULL);
     if (create_err == 0) {
@@ -1203,7 +1304,7 @@ Java_com_autodeck_headunit_hardware_Stk1160NativeBridge_nativeUpdateSurface(
     if (new_win) {
         pthread_mutex_lock(&g_frame_lock);
         if (g_ctx.has_good_frame && g_ctx.last_good_w == w && g_ctx.last_good_h == h) {
-            render_uyvy_frame_to_window(g_ctx.last_good_uyvy, w, h);
+            render_uyvy_frame_to_window(g_ctx.last_good_uyvy, w, h, g_ctx.last_good_anchor);
         }
         pthread_mutex_unlock(&g_frame_lock);
     }

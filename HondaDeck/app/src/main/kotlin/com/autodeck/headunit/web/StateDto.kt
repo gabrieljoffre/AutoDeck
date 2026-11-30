@@ -4,6 +4,7 @@ import com.autodeck.headunit.calendar.BrazilHolidays
 import com.autodeck.headunit.data.FavoritePlace
 import com.autodeck.headunit.data.RecentPlace
 import com.autodeck.headunit.media.SpotifyItem
+import com.autodeck.headunit.media.SpotifyLinkStatus
 import com.autodeck.headunit.navigation.ManeuverIcon
 import com.autodeck.headunit.service.HeadUnitUiState
 import com.autodeck.headunit.weather.WeatherKind
@@ -22,6 +23,10 @@ import kotlin.math.roundToInt
 data class WebExtras(
     val nowEpochMs: Long = System.currentTimeMillis(),
     val wifiConnected: Boolean = false,
+    /** "ONLINE", "NO_INTERNET" (Wi-Fi do celular sem dados móveis) ou "OFFLINE". */
+    val netState: String = "OFFLINE",
+    /** Tempo desde que o app subiu; o painel "Iniciando" só aparece no começo. */
+    val startupElapsedMs: Long = Long.MAX_VALUE,
     val city: String = "Anápolis",
     val appVersion: String = "3.0.0",
     val accentOverride: String? = null,
@@ -40,6 +45,57 @@ data class WebExtras(
 object StateDto {
 
     val ACCENT_OPTIONS = listOf("#22D3EE", "#A3E635", "#FB923C", "#A78BFA", "#F472B6")
+
+    /** Painel "Iniciando" some sozinho depois disso, mesmo que algo não tenha conectado. */
+    const val STARTUP_PANEL_MAX_MS = 120_000L
+
+    /**
+     * Painel "Iniciando": mostra, nos primeiros minutos, o que já ficou pronto (internet do celular,
+     * OBD e Spotify) e o que ainda está esperando, com a dica do que fazer.
+     * Estados de cada item: "ok", "wait", "warn" ou "off" (não configurado).
+     */
+    fun buildStartupJson(ui: HeadUnitUiState, extras: WebExtras, obdStatusStr: String): JSONObject {
+        val online = extras.netState == "ONLINE"
+        val (netState, netDetail) = when (extras.netState) {
+            "ONLINE" -> "ok" to "Conectado"
+            "NO_INTERNET" -> "warn" to "Wi-Fi sem internet: ligue os dados móveis do celular"
+            else -> "wait" to "Aguardando o roteador do celular…"
+        }
+        val obdConfigured = ui.config.useSimulatedObd || !ui.config.obdDeviceMac.isNullOrBlank()
+        val (obdState, obdDetail) = when {
+            obdStatusStr == "CONNECTED" || obdStatusStr == "SIMULATED" -> "ok" to "Conectado"
+            !obdConfigured -> "off" to "Não configurado"
+            obdStatusStr == "CONNECTING" -> "wait" to "Conectando…"
+            else -> "wait" to "Tentando de novo (ligue a ignição)"
+        }
+        val (spState, spDetail) = when (ui.spotifyStatus) {
+            SpotifyLinkStatus.CONNECTED -> "ok" to "Conectado"
+            SpotifyLinkStatus.NOT_CONFIGURED -> "off" to "Não configurado"
+            SpotifyLinkStatus.NOT_INSTALLED -> "off" to "Não instalado"
+            SpotifyLinkStatus.NEEDS_AUTH -> "warn" to "Toque em Música para autorizar"
+            SpotifyLinkStatus.CONNECTING -> "wait" to "Conectando…"
+            SpotifyLinkStatus.FAILED ->
+                if (online) "wait" to "Tentando de novo…" else "wait" to "Aguardando internet…"
+        }
+        val states = listOf(netState, obdState, spState)
+        val allSettled = states.all { it == "ok" || it == "off" }
+        val active = extras.startupElapsedMs in 0 until STARTUP_PANEL_MAX_MS && !allSettled
+        return JSONObject().apply {
+            put("active", active)
+            put("items", JSONArray().apply {
+                put(startupItem("net", "Internet", netState, netDetail))
+                put(startupItem("obd", "OBD-II", obdState, obdDetail))
+                put(startupItem("spotify", "Spotify", spState, spDetail))
+            })
+        }
+    }
+
+    private fun startupItem(key: String, label: String, state: String, detail: String) = JSONObject().apply {
+        put("key", key)
+        put("label", label)
+        put("state", state)
+        put("detail", detail)
+    }
 
     fun buildStateJson(ui: HeadUnitUiState, extras: WebExtras = WebExtras()): JSONObject {
         val snap = ui.headUnit.obdSnapshot
@@ -117,6 +173,8 @@ object StateDto {
         val phone = ui.phoneLink
         val statusObj = JSONObject().apply {
             put("wifi", extras.wifiConnected)
+            put("net", extras.netState)
+            put("startup", buildStartupJson(ui, extras, obdStatusStr))
             put("bluetooth", ui.headUnit.audioBtStatus == LinkStatus.CONNECTED)
             put("btName", ui.headUnit.audioBtDeviceName)
             put("obd", obdStatusStr)

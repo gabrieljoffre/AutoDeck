@@ -31,4 +31,13 @@ class ObdPollingPlannerTest {
         assertTrue(allSeen.contains(ObdPid.COOLANT_TEMP.command))
         assertTrue(allSeen.contains(ObdPid.INTAKE_TEMP.command))
     }
+
+    @Test
+    fun `logo apos ligar o OBD tenta de novo a cada poucos segundos`() {
+        assertEquals(2_000L, ObdPollingPlanner.reconnectDelayMs(0, powerConnected = true, fastRetry = true))
+        assertEquals(5_000L, ObdPollingPlanner.reconnectDelayMs(8, powerConnected = true, fastRetry = true))
+        assertEquals(5_000L, ObdPollingPlanner.reconnectDelayMs(8, powerConnected = false, fastRetry = true))
+        // Fora da janela inicial volta ao ritmo econômico
+        assertEquals(60_000L, ObdPollingPlanner.reconnectDelayMs(8, powerConnected = true))
+    }
 }

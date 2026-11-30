@@ -334,6 +334,44 @@ class StateDtoTest {
     }
 
     @Test
+    fun `painel Iniciando avisa Wi-Fi sem dados e some quando tudo conecta`() {
+        val waiting = HeadUnitUiState(
+            config = HeadUnitConfig(obdDeviceMac = "00:11:22:33:44:55"),
+            spotifyStatus = com.autodeck.headunit.media.SpotifyLinkStatus.FAILED
+        )
+        val early = WebExtras(netState = "NO_INTERNET", startupElapsedMs = 10_000L)
+        val startup = StateDto.buildStateJson(waiting, early).getJSONObject("status").getJSONObject("startup")
+        assertTrue(startup.getBoolean("active"))
+        val items = startup.getJSONArray("items")
+        assertEquals("net", items.getJSONObject(0).getString("key"))
+        assertEquals("warn", items.getJSONObject(0).getString("state"))
+        assertTrue(items.getJSONObject(0).getString("detail").contains("dados móveis"))
+        assertEquals("wait", items.getJSONObject(1).getString("state"))
+        assertEquals("Aguardando internet…", items.getJSONObject(2).getString("detail"))
+        assertEquals(
+            "NO_INTERNET",
+            StateDto.buildStateJson(waiting, early).getJSONObject("status").getString("net")
+        )
+
+        val ready = waiting.copy(
+            headUnit = waiting.headUnit.copy(obdStatus = LinkStatus.CONNECTED),
+            spotifyStatus = com.autodeck.headunit.media.SpotifyLinkStatus.CONNECTED
+        )
+        val online = WebExtras(netState = "ONLINE", startupElapsedMs = 10_000L)
+        assertFalse(
+            StateDto.buildStateJson(ready, online).getJSONObject("status")
+                .getJSONObject("startup").getBoolean("active")
+        )
+
+        // Depois de 2 minutos o painel some mesmo com algo pendente
+        val late = WebExtras(netState = "OFFLINE", startupElapsedMs = StateDto.STARTUP_PANEL_MAX_MS + 1)
+        assertFalse(
+            StateDto.buildStateJson(waiting, late).getJSONObject("status")
+                .getJSONObject("startup").getBoolean("active")
+        )
+    }
+
+    @Test
     fun `serializa padrao de video e ajustes de imagem da camera de re em settings`() {
         val ui = HeadUnitUiState(
             config = HeadUnitConfig(

@@ -188,7 +188,9 @@ object ObdPollingPlanner {
      * Backoff exponencial que sobe para 60s após ~5 falhas ou sem pós-chave para
      * evitar paging RFCOMM agressivo atrapalhando o áudio A2DP no processador Taranis.
      */
-    fun reconnectDelayMs(attempt: Int, powerConnected: Boolean = true): Long {
+    fun reconnectDelayMs(attempt: Int, powerConnected: Boolean = true, fastRetry: Boolean = false): Long {
+        // Logo após ligar o carro/abrir o app o ELM327 ainda está subindo: tenta de novo a cada poucos segundos
+        if (fastRetry) return if (attempt <= 1) 2_000L else 5_000L
         if (!powerConnected) return 60_000L
         return when {
             attempt <= 0 -> 2_000L

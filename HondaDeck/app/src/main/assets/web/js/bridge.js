@@ -59,6 +59,7 @@ const VALID_COMMANDS = new Set([
   'system.downloadOfflineMap',
   'system.update.check',
   'system.update.install',
+  'system.openSettings',
   'camera.toggle',
   'calendar.refresh',
   'calendar.requestPermission'
@@ -87,6 +88,8 @@ export const DEFAULT_STATE = {
   },
   status: {
     wifi: false,
+    net: 'OFFLINE',
+    startup: { active: false, items: [] },
     bluetooth: false,
     btName: '',
     obd: 'DISCONNECTED',

@@ -165,7 +165,22 @@ function renderStatus(st) {
     if (phonePill.title !== pLabel) phonePill.title = pLabel;
   }
 
-  $('status-wifi').classList.toggle('on', Boolean(st.wifi));
+  // Wi-Fi: aceso = internet ok; amarelo = Wi-Fi do celular sem dados móveis
+  const net = String(st.net || (st.wifi ? 'ONLINE' : 'OFFLINE')).toUpperCase();
+  const wifi = $('status-wifi');
+  wifi.classList.toggle('on', net === 'ONLINE');
+  wifi.classList.toggle('warn', net === 'NO_INTERNET');
+  setHidden($('status-wifi-tag'), net !== 'NO_INTERNET');
+  const wifiLabel = net === 'ONLINE'
+    ? 'Internet conectada · toque para abrir o Wi-Fi do tablet'
+    : net === 'NO_INTERNET'
+      ? 'Wi-Fi sem internet: ligue os dados móveis do celular'
+      : 'Sem internet · toque para abrir o Wi-Fi do tablet';
+  if (wifi.title !== wifiLabel) {
+    wifi.title = wifiLabel;
+    wifi.setAttribute('aria-label', wifiLabel);
+  }
+  renderStartup(st.startup);
   const bt = $('status-bt');
   bt.classList.toggle('on', Boolean(st.bluetooth));
   const btLabel = st.bluetooth && st.btName ? `Bluetooth: ${st.btName}` : 'Bluetooth';
@@ -176,6 +191,36 @@ function renderStatus(st) {
   pill.classList.toggle('on', obd === 'CONNECTED' || obd === 'SIMULATED');
   pill.classList.toggle('connecting', obd === 'CONNECTING');
   setHidden($('status-obd-tag'), obd !== 'SIMULATED');
+}
+
+let startupDismissed = false;
+let startupSig = '';
+
+function renderStartup(startup) {
+  const panel = $('startup-panel');
+  if (!panel) return;
+  const items = Array.isArray(startup?.items) ? startup.items : [];
+  const show = Boolean(startup?.active) && !startupDismissed && items.length > 0;
+  setHidden(panel, !show);
+  if (!show) return;
+  const sig = JSON.stringify(items);
+  if (sig === startupSig) return;
+  startupSig = sig;
+  const rows = items.map((it) => {
+    const li = document.createElement('li');
+    li.className = `startup-item ${String(it.state || 'wait')}`;
+    const dot = document.createElement('span');
+    dot.className = 'startup-dot';
+    const label = document.createElement('span');
+    label.className = 'startup-label';
+    label.textContent = String(it.label || '');
+    const detail = document.createElement('span');
+    detail.className = 'startup-detail';
+    detail.textContent = String(it.detail || '');
+    li.append(dot, label, detail);
+    return li;
+  });
+  $('startup-list').replaceChildren(...rows);
 }
 
 function monitorLevel(kind, value) {
@@ -363,6 +408,14 @@ async function boot() {
     closeWeatherCard();
     switchMode('settings');
     showSettingsTab('phone');
+  });
+  // Atalhos para as configurações do próprio tablet (Android)
+  $('status-wifi')?.addEventListener('click', () => sendCommand('system.openSettings', { page: 'wifi' }));
+  $('status-bt')?.addEventListener('click', () => sendCommand('system.openSettings', { page: 'bluetooth' }));
+  $('status-android')?.addEventListener('click', () => sendCommand('system.openSettings', { page: 'main' }));
+  $('startup-close')?.addEventListener('click', () => {
+    startupDismissed = true;
+    setHidden($('startup-panel'), true);
   });
 
   switchMode('home', { silent: true, immediate: true });
