@@ -375,7 +375,7 @@ class WebBridge(
                 // Só dígitos: "276.308" e "276,308" valem 276308
                 val km = args.optString("value").filter { it.isDigit() }.toLongOrNull() ?: return
                 if (runtime.updateOdometer(km)) {
-                    runtime.emitWebEvent("toast", "Km registrado: ${"%,d".format(km).replace(',', '.')} km")
+                    runtime.emitWebEvent("toast", "Km registrado: $km km")
                 } else {
                     runtime.emitWebEvent("error", "Km inválido. Digite o km do painel, por exemplo 276308.")
                 }

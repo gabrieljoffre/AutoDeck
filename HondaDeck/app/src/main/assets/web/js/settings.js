@@ -1025,13 +1025,13 @@ function buildVehicle(root) {
   });
   reg(tabUpdaters, (s) => `${s.settings.odometerKm}|${s.settings.odometerUpdatedAtMs}`, (s) => {
     const km = Number(s.settings.odometerKm || 0);
-    odoValue.textContent = km > 0 ? `${Math.round(km).toLocaleString('pt-BR')} km` : '--';
+    odoValue.textContent = km > 0 ? `${Math.round(km)} km` : '--';
     const at = Number(s.settings.odometerUpdatedAtMs || 0);
     odoDate.textContent = at > 0
       ? `Registrado em ${new Date(at).toLocaleDateString('pt-BR')}`
       : '';
     // Sugere o último km no campo do abastecimento
-    kmIn.placeholder = km > 0 ? `Km do painel (último: ${Math.round(km).toLocaleString('pt-BR')})` : 'Km do painel (opcional)';
+    kmIn.placeholder = km > 0 ? `Km do painel (último: ${Math.round(km)})` : 'Km do painel (opcional)';
   });
   reg(tabUpdaters, (s) => `${s.vehicle.tankLiters}|${s.vehicle.tankPct}`, (s) => {
     tankInfo.textContent = `${fmtNum(s.vehicle.tankLiters, 1)} L · ${Math.round(s.vehicle.tankPct)}%`;
@@ -1060,7 +1060,7 @@ function buildVehicle(root) {
             'span',
             { style: 'flex:1;display:flex;flex-direction:column;gap:2px' },
             el('span', { style: 'font-size:15px;font-weight:600' }, `${fmtDate(e.date)} · ${fmtNum(e.liters, 1)} L${e.full ? ' · cheio' : ''}`),
-            el('span', { className: 'settings-sub', style: 'font-size:13px' }, `${e.price ? `R$ ${fmtNum(e.price, 2)}/L` : 'sem preço'}${e.odometer ? ` · ${Math.round(e.odometer).toLocaleString('pt-BR')} km` : ''}`)
+            el('span', { className: 'settings-sub', style: 'font-size:13px' }, `${e.price ? `R$ ${fmtNum(e.price, 2)}/L` : 'sem preço'}${e.odometer ? ` · ${Math.round(e.odometer)} km` : ''}`)
           ),
           el('button', { className: 'icon-action-48 danger', type: 'button', 'data-test': `fuel-log-delete-${idx}`, 'aria-label': 'Excluir abastecimento', onClick: () => sendCommand('fuel.delete', { id: e.id }) }, iconSvg(ICON_TRASH))
         )
