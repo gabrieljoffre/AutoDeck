@@ -46,7 +46,9 @@ private enum class BootPhase {
 
 @Composable
 fun BootSplashOverlay(
-    onFinished: () -> Unit
+    onFinished: () -> Unit,
+    /** Vídeo terminou (ou falhou): começa a tela de crédito, hora de carregar o painel por trás. */
+    onVideoEnded: () -> Unit = {}
 ) {
     var phase by remember { mutableStateOf(BootPhase.VIDEO) }
     var creditVisible by remember { mutableStateOf(false) }
@@ -71,6 +73,10 @@ fun BootSplashOverlay(
         phase = BootPhase.DONE
         runCatching { mediaPlayerRef[0]?.stop() }
         onFinished()
+    }
+
+    LaunchedEffect(phase) {
+        if (phase != BootPhase.VIDEO) onVideoEnded()
     }
 
     // Timeout de segurança caso o vídeo trave em algum codec

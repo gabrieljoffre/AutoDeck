@@ -232,6 +232,8 @@ export function installMockBackend() {
     })(),
     status: {
       wifi: true,
+      net: 'ONLINE',
+      startup: { active: false, items: [] },
       bluetooth: true,
       btName: 'Taramps',
       obd: 'SIMULATED',

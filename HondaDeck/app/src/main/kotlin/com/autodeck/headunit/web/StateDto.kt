@@ -479,6 +479,7 @@ object StateDto {
         val settingsObj = JSONObject().apply {
             put("accentOptions", JSONArray(ACCENT_OPTIONS))
             put("introMode", ui.config.introMode)
+            put("bootSplashTrigger", ui.bootSplashTrigger)
             put("mapTheme", ui.config.mapTheme)
             put("spotifyShowPlaylists", ui.config.spotifyShowPlaylists)
             put("spotifyShowRecent", ui.config.spotifyShowRecent)

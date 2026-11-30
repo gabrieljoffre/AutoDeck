@@ -5174,3 +5174,67 @@ button:active {
 }
 
 .startup-item.warn .startup-detail { color: var(--yellow); }
+
+/* ===== Abertura: conexões aparecendo embaixo do logo ===== */
+.intro-status {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 92px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 26px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  pointer-events: none;
+}
+
+.intro-status.visible {
+  opacity: 1;
+}
+
+.intro-status li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.intro-status .intro-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulseSoft 1.2s ease-in-out infinite;
+}
+
+.intro-status li.ok { color: var(--text-primary); }
+.intro-status li.ok .intro-dot { background: var(--green); animation: none; }
+.intro-status li.warn { color: var(--yellow); }
+.intro-status li.warn .intro-dot { background: var(--yellow); animation: none; }
+.intro-status li.off { opacity: 0.45; }
+.intro-status li.off .intro-dot { background: var(--text-dim); animation: none; }
+
+.intro-skip {
+  position: absolute;
+  left: 50%;
+  bottom: 34px;
+  transform: translateX(-50%);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  pointer-events: none;
+}
+
+.intro-skip.visible {
+  opacity: 1;
+}

@@ -1,4 +1,4 @@
-// Animação de abertura (~2,8 s) e animação do logo no topo ao tocar
+// Animação de abertura (~2,8 s, ou até ~9 s esperando as conexões) e animação do logo no topo ao tocar
 
 import { el, createHondaEmblemSvg } from './util.js';
 
@@ -61,6 +61,8 @@ export function skipIntroImmediately() {
   introDone = true;
   introStarted = true;
   clearTimers(introTimers);
+  holdRelease = null;
+  showIntroStatus(false);
 
   const overlay = document.getElementById('intro-overlay');
   const appShell = document.getElementById('app-shell');
@@ -99,6 +101,8 @@ export function runFullIntro() {
   clearTimers(introTimers);
   introStarted = true;
   introDone = false;
+  holdRelease = null;
+  showIntroStatus(false);
 
   overlay.classList.remove('hidden', 'intro-fade-bg');
   appShell.classList.add('app-hidden');
@@ -130,31 +134,88 @@ export function runFullIntro() {
     }, 720 + idx * 105));
   });
 
-  // 3) Conjunto desliza e encolhe até a posição exata do logo no topo
+  // 3) Logo fica no centro enquanto internet do celular, OBD e Spotify conectam
+  //    (no máximo HOLD_MAX_MS; toque na tela pula). Se já estiver tudo pronto, segue direto.
   const slideAt = 720 + letterSpans.length * 105 + 380;
+  const startedAt = Date.now();
   introTimers.push(setTimeout(() => {
+    if (startupSettled()) {
+      finishIntro();
+      return;
+    }
+    showIntroStatus(true);
+    holdRelease = finishIntro;
+    overlay.addEventListener('click', releaseHold, { once: true });
+    introTimers.push(setTimeout(releaseHold, Math.max(0, HOLD_MAX_MS - (Date.now() - startedAt))));
+  }, slideAt));
+
+  // 4) Conjunto desliza até o logo do topo e o painel surge com fade
+  function finishIntro() {
+    holdRelease = null;
+    showIntroStatus(false);
     const rect = topBtn.getBoundingClientRect();
     const cx = window.innerWidth / 2;
     const cy = window.innerHeight / 2;
     const tx = rect.width > 0 ? (rect.left + rect.width / 2 - cx) : 0;
     const ty = rect.height > 0 ? (rect.top + rect.height / 2 - cy) : -(cy - 44);
     stage.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(1)`;
-  }, slideAt));
 
-  // 4) Painel surge com fade (~2,2 s -> 2,8 s)
-  introTimers.push(setTimeout(() => {
-    appShell.classList.remove('app-hidden');
-    overlay.classList.add('intro-fade-bg');
-  }, slideAt + 480));
+    introTimers.push(setTimeout(() => {
+      appShell.classList.remove('app-hidden');
+      overlay.classList.add('intro-fade-bg');
+    }, 480));
 
-  introTimers.push(setTimeout(() => {
-    stage.style.opacity = '0';
-  }, slideAt + 680));
+    introTimers.push(setTimeout(() => {
+      stage.style.opacity = '0';
+    }, 680));
 
-  introTimers.push(setTimeout(() => {
-    overlay.classList.add('hidden');
-    introDone = true;
-  }, 2800));
+    introTimers.push(setTimeout(() => {
+      overlay.classList.add('hidden');
+      introDone = true;
+    }, 1180));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Conexões durante a abertura
+// ---------------------------------------------------------------------------
+
+const HOLD_MAX_MS = 9000;
+let startupInfo = null;
+let holdRelease = null;
+
+function releaseHold() {
+  const fn = holdRelease;
+  holdRelease = null;
+  if (fn) fn();
+}
+
+function startupSettled() {
+  // Sem estado ainda (ponte não respondeu) conta como pendente
+  return Boolean(startupInfo) && !startupInfo.active;
+}
+
+function showIntroStatus(visible) {
+  document.getElementById('intro-status')?.classList.toggle('visible', visible);
+  document.getElementById('intro-skip')?.classList.toggle('visible', visible);
+}
+
+function renderIntroStatus() {
+  const list = document.getElementById('intro-status');
+  if (!list) return;
+  const items = Array.isArray(startupInfo?.items) ? startupInfo.items : [];
+  list.replaceChildren(...items.map((it) => {
+    const state = String(it.state || 'wait');
+    const label = state === 'warn' && it.key === 'net' ? 'Celular sem dados' : String(it.label || '');
+    return el('li', { className: state }, [el('span', { className: 'intro-dot' }), label]);
+  }));
+}
+
+/** Recebe o status de inicialização (Internet, OBD-II, Spotify) a cada atualização de estado. */
+export function updateIntroStartup(startup) {
+  startupInfo = startup || null;
+  renderIntroStatus();
+  if (holdRelease && startupSettled()) releaseHold();
 }
 
 export function replayTopLogo() {

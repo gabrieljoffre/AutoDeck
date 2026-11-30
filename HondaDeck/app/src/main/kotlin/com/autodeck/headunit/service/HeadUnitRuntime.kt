@@ -263,8 +263,13 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
     /** Internet do tablet (roteador do celular): online, Wi-Fi sem dados ou desligado. */
     val networkMonitor = NetworkStatusMonitor(appContext)
 
-    /** Momento em que o app subiu: o painel "Iniciando" e as tentativas rápidas contam a partir daqui. */
-    val startedAtElapsedMs: Long = android.os.SystemClock.elapsedRealtime()
+    /**
+     * Começo da inicialização atual (app abriu ou carro ligou de novo): o painel "Iniciando",
+     * a espera da abertura e as tentativas rápidas do OBD contam a partir daqui.
+     */
+    @Volatile
+    var startedAtElapsedMs: Long = android.os.SystemClock.elapsedRealtime()
+        private set
 
     /** Acorda a espera entre tentativas do OBD (ignição ligou, carregador conectou, botão Conectar). */
     private val obdKick = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
@@ -492,8 +497,15 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
 
     private fun handleIgnitionOn() {
         val cfg = _uiState.value.config
+        startedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
         coordinator.updatePowerConnected(true)
         publishState()
+
+        // Enquanto a abertura roda, já reconecta tudo: rede, Spotify e OBD (abaixo)
+        networkMonitor.refresh()
+        scope.launch(Dispatchers.Main) {
+            if (!mediaController.spotify.isConnected) mediaController.spotify.reconnectNow()
+        }
 
         gpsTracker.refreshPermissionAndStart()
         if (!_uiState.value.isAppInForeground) {
@@ -505,10 +517,9 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
         if (cfg.showBootSplashOnIgnition) {
             _uiState.update { it.copy(bootSplashTrigger = it.bootSplashTrigger + 1) }
         }
+        kickObdRetry()
         if (cfg.autoConnectOnLaunch && obdJob?.isActive != true) {
             startObdLoop()
-        } else {
-            kickObdRetry()
         }
         if (cfg.autoWarmupMusicOnIgnition) {
             mediaController.warmupPreferredMusicApp(autoPlay = cfg.autoPlayMusicOnIgnition)

@@ -99,6 +99,16 @@ class MainActivity : ComponentActivity() {
 
                 val standbyActive = uiState.ignitionStatus.standbyActive
                 val isVideoIntro = uiState.config.introMode.equals("VIDEO", ignoreCase = true)
+                val splashPlaying = isVideoIntro && showBootSplash &&
+                    !uiState.headUnit.isReverseOverlayVisible && !standbyActive
+
+                // O vídeo de abertura (1080p) travava porque o painel (WebView + mapa 3D) carregava junto.
+                // Agora o vídeo roda sozinho; o painel carrega na tela de crédito, logo depois.
+                // OBD, celular e rede seguem conectando em segundo plano desde o início.
+                var panelLoaded by rememberSaveable { mutableStateOf(!splashPlaying) }
+                LaunchedEffect(splashPlaying) {
+                    if (!splashPlaying) panelLoaded = true
+                }
 
                 // Mantém tela acesa enquanto ligado e reduz brilho ao mínimo no Standby do Taramps
                 LaunchedEffect(standbyActive, uiState.headUnit.powerConnected) {
@@ -140,7 +150,7 @@ class MainActivity : ComponentActivity() {
                             onToggleLauncherMode = { enabled -> viewModel.setLauncherModeEnabled(enabled) },
                             onFinishSetup = { updated -> viewModel.completeSetup(updated) }
                         )
-                    } else {
+                    } else if (panelLoaded) {
                         WebUiHost(
                             runtime = viewModel.runtime,
                             modifier = Modifier.fillMaxSize()
@@ -188,9 +198,10 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    if (isVideoIntro && showBootSplash && !uiState.headUnit.isReverseOverlayVisible && !standbyActive) {
+                    if (splashPlaying) {
                         BootSplashOverlay(
-                            onFinished = { showBootSplash = false }
+                            onFinished = { showBootSplash = false },
+                            onVideoEnded = { panelLoaded = true }
                         )
                     }
                 }

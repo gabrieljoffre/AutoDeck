@@ -10,7 +10,7 @@ import {
   setPhoneIconsVersion,
   hydrateStaticAppIcons
 } from './util.js';
-import { initIntro, updateBrandAndIntroMode } from './intro.js';
+import { initIntro, updateBrandAndIntroMode, updateIntroStartup, runFullIntro } from './intro.js';
 import { initBackground, setBackgroundAccent, setBackgroundSpeed, setBackgroundMode } from './background.js';
 import { initGauge, updateGaugeTargets } from './gauge.js';
 import { initMap, setMapMode, setMapAccent, updateMapState } from './map.js';
@@ -181,6 +181,7 @@ function renderStatus(st) {
     wifi.setAttribute('aria-label', wifiLabel);
   }
   renderStartup(st.startup);
+  updateIntroStartup(st.startup);
   const bt = $('status-bt');
   bt.classList.toggle('on', Boolean(st.bluetooth));
   const btLabel = st.bluetooth && st.btName ? `Bluetooth: ${st.btName}` : 'Bluetooth';
@@ -195,6 +196,7 @@ function renderStatus(st) {
 
 let startupDismissed = false;
 let startupSig = '';
+let lastBootTrigger = 0;
 
 function renderStartup(startup) {
   const panel = $('startup-panel');
@@ -315,6 +317,14 @@ function onState(next) {
   renderClock();
 
   updateBrandAndIntroMode(next.brand, next.settings.introMode);
+  // Carro ligou de novo (saiu do standby): repete a abertura enquanto reconecta tudo
+  const bootTrigger = Number(next.settings?.bootSplashTrigger || 0);
+  if (!firstState && bootTrigger > lastBootTrigger &&
+      String(next.settings?.introMode || '').toUpperCase() !== 'VIDEO') {
+    startupDismissed = false;
+    runFullIntro();
+  }
+  lastBootTrigger = bootTrigger;
   renderWeather(next.weather);
   renderStatus(next.status);
   renderMonitor(next.telemetry, next.status.obd);

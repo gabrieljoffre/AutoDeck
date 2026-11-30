@@ -91,12 +91,13 @@ class WebBridge(
             }
         }
 
-        // 5) Painel "Iniciando": reavalia a cada 2 s até sumir sozinho
+        // 5) Painel "Iniciando": reavalia a cada 2 s enquanto a inicialização está em andamento
+        //    (volta a valer quando o carro liga de novo)
         scope.launch {
             while (isActive && attached) {
                 delay(2_000L)
                 val elapsed = android.os.SystemClock.elapsedRealtime() - runtime.startedAtElapsedMs
-                if (elapsed > StateDto.STARTUP_PANEL_MAX_MS + 4_000L) break
+                if (elapsed > StateDto.STARTUP_PANEL_MAX_MS + 4_000L) continue
                 if (uiReady) pushFullState(runtime.uiState.value)
             }
         }
