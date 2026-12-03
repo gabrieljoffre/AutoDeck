@@ -10,7 +10,7 @@ import {
   setPhoneIconsVersion,
   hydrateStaticAppIcons
 } from './util.js';
-import { initIntro, updateBrandAndIntroMode, updateIntroStartup, runFullIntro } from './intro.js';
+import { initIntro, updateBrandAndIntroMode, updateIntroStartup, updateIntroGate, introBusyOrRecent, runFullIntro } from './intro.js';
 import { initBackground, setBackgroundAccent, setBackgroundSpeed, setBackgroundMode } from './background.js';
 import { initGauge, updateGaugeTargets } from './gauge.js';
 import { initMap, setMapMode, setMapAccent, updateMapState } from './map.js';
@@ -182,6 +182,7 @@ function renderStatus(st) {
   }
   renderStartup(st.startup);
   updateIntroStartup(st.startup);
+  updateIntroGate(st.waitCarAudio, st.carAudio);
   const bt = $('status-bt');
   bt.classList.toggle('on', Boolean(st.bluetooth));
   const btLabel = st.bluetooth && st.btName ? `Bluetooth: ${st.btName}` : 'Bluetooth';
@@ -319,7 +320,7 @@ function onState(next) {
   updateBrandAndIntroMode(next.brand, next.settings.introMode);
   // Carro ligou de novo (saiu do standby): repete a abertura enquanto reconecta tudo
   const bootTrigger = Number(next.settings?.bootSplashTrigger || 0);
-  if (!firstState && bootTrigger > lastBootTrigger &&
+  if (!firstState && bootTrigger > lastBootTrigger && !introBusyOrRecent() &&
       String(next.settings?.introMode || '').toUpperCase() !== 'VIDEO') {
     startupDismissed = false;
     runFullIntro();

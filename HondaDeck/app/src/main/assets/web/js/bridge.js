@@ -90,6 +90,8 @@ export const DEFAULT_STATE = {
     wifi: false,
     net: 'OFFLINE',
     startup: { active: false, items: [] },
+    carAudio: false,
+    waitCarAudio: false,
     bluetooth: false,
     btName: '',
     obd: 'DISCONNECTED',

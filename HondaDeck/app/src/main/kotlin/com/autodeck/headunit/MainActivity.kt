@@ -11,6 +11,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -23,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -99,7 +102,20 @@ class MainActivity : ComponentActivity() {
 
                 val standbyActive = uiState.ignitionStatus.standbyActive
                 val isVideoIntro = uiState.config.introMode.equals("VIDEO", ignoreCase = true)
-                val splashPlaying = isVideoIntro && showBootSplash &&
+                // A tela liga com a energia, mas o som do carro (Taramps) só conecta o Bluetooth depois:
+                // o vídeo espera o som (no máximo 30 s; tocar na tela começa na hora)
+                var audioWaitOver by rememberSaveable { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay(30_000L)
+                    audioWaitOver = true
+                }
+                val carAudioReady = !uiState.config.ignitionTriggerEnabled ||
+                    uiState.ignitionStatus.carBtConnected ||
+                    uiState.headUnit.audioBtStatus == com.autodeck.protocol.coordinator.LinkStatus.CONNECTED ||
+                    audioWaitOver
+                val waitingCarAudio = isVideoIntro && showBootSplash && !carAudioReady &&
+                    !uiState.headUnit.isReverseOverlayVisible && !standbyActive
+                val splashPlaying = isVideoIntro && showBootSplash && carAudioReady &&
                     !uiState.headUnit.isReverseOverlayVisible && !standbyActive
 
                 // O vídeo de abertura (1080p) travava porque o painel (WebView + mapa 3D) carregava junto.
@@ -196,6 +212,23 @@ class MainActivity : ComponentActivity() {
                             statusLabel = uiState.ignitionStatus.triggerDeviceLabel,
                             onWakeUp = { viewModel.wakeFromStandbyManually() }
                         )
+                    }
+
+                    if (waitingCarAudio) {
+                        // Enquanto espera o som, o painel carrega por trás (OBD, rede e Spotify já conectando)
+                        androidx.compose.foundation.layout.Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(androidx.compose.ui.graphics.Color.Black)
+                                .clickable { audioWaitOver = true },
+                            contentAlignment = androidx.compose.ui.Alignment.Center
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = "Aguardando o som do carro ligar…",
+                                color = androidx.compose.ui.graphics.Color(0xFFAEB9C7),
+                                fontSize = 18.sp
+                            )
+                        }
                     }
 
                     if (splashPlaying) {

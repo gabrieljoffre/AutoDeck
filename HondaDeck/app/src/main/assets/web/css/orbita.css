@@ -5238,3 +5238,24 @@ button:active {
 .intro-skip.visible {
   opacity: 1;
 }
+
+/* Abertura esperando o som do carro (Bluetooth do Taramps) */
+.intro-wait {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 40px);
+  transform: translateX(-50%);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  pointer-events: none;
+}
+
+.intro-wait.visible {
+  opacity: 1;
+  animation: pulseSoft 1.6s ease-in-out infinite;
+}

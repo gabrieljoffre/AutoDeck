@@ -25,7 +25,9 @@ data class IgnitionStatus(
     val ignitionOn: Boolean = true,
     val standbyActive: Boolean = false,
     val standbyCountdownSec: Int? = null,
-    val triggerDeviceLabel: String = "Taramps (Em espera)"
+    val triggerDeviceLabel: String = "Taramps (Em espera)",
+    /** Bluetooth do som do carro (Taramps) conectado: a abertura começa nesse momento. */
+    val carBtConnected: Boolean = false
 )
 
 /**
@@ -124,10 +126,12 @@ class IgnitionBluetoothMonitor(
                 ignitionOn = true,
                 standbyActive = false,
                 standbyCountdownSec = null,
-                triggerDeviceLabel = "$label (Chave Ligada)"
+                triggerDeviceLabel = "$label (Chave Ligada)",
+                carBtConnected = true
             )
             onIgnitionTurnedOn(label)
         } else {
+            _status.value = _status.value.copy(carBtConnected = false)
             scheduleStandby(label, config.ignitionOffStandbyDelaySec)
         }
     }
@@ -142,7 +146,8 @@ class IgnitionBluetoothMonitor(
             _status.value = _status.value.copy(
                 ignitionOn = true,
                 standbyActive = false,
-                triggerDeviceLabel = "$routeLabel (Conectado)"
+                triggerDeviceLabel = "$routeLabel (Conectado)",
+                carBtConnected = true
             )
         }
     }
@@ -178,7 +183,8 @@ class IgnitionBluetoothMonitor(
                     ignitionOn = false,
                     standbyActive = false,
                     standbyCountdownSec = remaining,
-                    triggerDeviceLabel = "$label desligou (${remaining}s)"
+                    triggerDeviceLabel = "$label desligou (${remaining}s)",
+                    carBtConnected = false
                 )
                 delay(1_000L)
             }

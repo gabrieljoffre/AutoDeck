@@ -176,6 +176,9 @@ object StateDto {
             put("net", extras.netState)
             put("startup", buildStartupJson(ui, extras, obdStatusStr))
             put("bluetooth", ui.headUnit.audioBtStatus == LinkStatus.CONNECTED)
+            // Abertura espera o som do carro (Taramps) ligar antes de começar
+            put("carAudio", ui.ignitionStatus.carBtConnected || ui.headUnit.audioBtStatus == LinkStatus.CONNECTED)
+            put("waitCarAudio", ui.config.ignitionTriggerEnabled)
             put("btName", ui.headUnit.audioBtDeviceName)
             put("obd", obdStatusStr)
             put("gps", ui.gpsState.hasFix)

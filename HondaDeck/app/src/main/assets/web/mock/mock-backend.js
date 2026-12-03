@@ -234,6 +234,8 @@ export function installMockBackend() {
       wifi: true,
       net: 'ONLINE',
       startup: { active: false, items: [] },
+      carAudio: true,
+      waitCarAudio: false,
       bluetooth: true,
       btName: 'Taramps',
       obd: 'SIMULATED',

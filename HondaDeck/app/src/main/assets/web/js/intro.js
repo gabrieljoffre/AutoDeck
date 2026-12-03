@@ -48,12 +48,62 @@ export function initIntro() {
   });
 
   // Inicia a abertura após breve janela (90ms) para dar chance ao estado inicial informar introMode=="VIDEO"
-  const bootTimer = setTimeout(() => {
-    if (!introDone && !introStarted) {
-      runFullIntro();
-    }
-  }, 90);
-  introTimers.push(bootTimer);
+  // e se é preciso esperar o som do carro (Bluetooth do Taramps) ligar.
+  bootAt = Date.now();
+  introTimers.push(setTimeout(beginIntroWhenReady, 90));
+}
+
+// ---------------------------------------------------------------------------
+// Espera do som do carro: a tela liga com a energia, mas o som (Taramps) só
+// conecta o Bluetooth alguns segundos depois. A abertura começa junto com ele.
+// ---------------------------------------------------------------------------
+
+const AUDIO_WAIT_MAX_MS = 30000;
+let bootAt = 0;
+let gate = { known: false, wait: false, ready: false };
+let waitingForAudio = false;
+let introFinishedAt = 0;
+
+function beginIntroWhenReady() {
+  if (introDone || introStarted || waitingForAudio) return;
+  // Ainda sem o primeiro estado do app: espera até 1,5 s por ele
+  if (!gate.known && Date.now() - bootAt < 1500) {
+    introTimers.push(setTimeout(beginIntroWhenReady, 100));
+    return;
+  }
+  if (gate.wait && !gate.ready) {
+    waitingForAudio = true;
+    const overlay = document.getElementById('intro-overlay');
+    overlay.classList.remove('hidden', 'intro-fade-bg');
+    document.getElementById('intro-wait')?.classList.add('visible');
+    showIntroStatus(true);
+    overlay.addEventListener('click', startAfterAudio, { once: true });
+    introTimers.push(setTimeout(startAfterAudio, AUDIO_WAIT_MAX_MS));
+    return;
+  }
+  runFullIntro();
+}
+
+function startAfterAudio() {
+  if (!waitingForAudio) return;
+  waitingForAudio = false;
+  document.getElementById('intro-wait')?.classList.remove('visible');
+  showIntroStatus(false);
+  runFullIntro();
+}
+
+/** Recebe se a abertura deve esperar o som do carro e se ele já conectou. */
+export function updateIntroGate(wait, ready) {
+  gate = { known: true, wait: Boolean(wait), ready: Boolean(ready) };
+  if (waitingForAudio && (gate.ready || !gate.wait)) {
+    // pequena folga para o amplificador ligar de fato antes do som da abertura
+    introTimers.push(setTimeout(startAfterAudio, 600));
+  }
+}
+
+/** Abertura rodando, esperando o som ou terminada há pouco (evita repetir ao ligar o carro). */
+export function introBusyOrRecent() {
+  return waitingForAudio || (introStarted && !introDone) || Date.now() - introFinishedAt < 20000;
 }
 
 export function skipIntroImmediately() {
@@ -62,6 +112,8 @@ export function skipIntroImmediately() {
   introStarted = true;
   clearTimers(introTimers);
   holdRelease = null;
+  waitingForAudio = false;
+  document.getElementById('intro-wait')?.classList.remove('visible');
   showIntroStatus(false);
 
   const overlay = document.getElementById('intro-overlay');
@@ -172,6 +224,7 @@ export function runFullIntro() {
     introTimers.push(setTimeout(() => {
       overlay.classList.add('hidden');
       introDone = true;
+      introFinishedAt = Date.now();
     }, 1180));
   }
 }
