@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,7 +42,16 @@ object AppUpdater {
     const val APK_URL = RELEASE_BASE + "HondaDeck-completo.apk"
     private const val USER_AGENT = "HondaDeck-Updater"
 
-    enum class Status { IDLE, CHECKING, UP_TO_DATE, AVAILABLE, DOWNLOADING, READY, NEEDS_PERMISSION, ERROR }
+    const val HISTORY_URL = RELEASE_BASE + "versions.json"
+    private const val DISPATCH_URL =
+        "https://api.github.com/repos/gabrieljoffre/AutoDeck/actions/workflows/build-hondadeck.yml/dispatches"
+    private const val DISPATCH_REF = "hondadeck-web"
+    private const val PREFS = "app_updater"
+    private const val KEY_GH_TOKEN = "github_token"
+    private const val REBUILD_POLL_MS = 30_000L
+    private const val REBUILD_MAX_MS = 25 * 60_000L
+
+    enum class Status { IDLE, CHECKING, UP_TO_DATE, AVAILABLE, DOWNLOADING, READY, NEEDS_PERMISSION, REBUILDING, ERROR }
 
     data class UpdateState(
         val supported: Boolean = BuildConfig.HAS_SELF_UPDATE,
@@ -53,10 +63,37 @@ object AppUpdater {
         val latestDate: String = "",
         val progressPct: Int = 0,
         val message: String = "",
-        val checkedAtMs: Long = 0L
+        val checkedAtMs: Long = 0L,
+        /** Tela "Versões anteriores". */
+        val history: List<VersionEntry> = emptyList(),
+        val historyLoading: Boolean = false,
+        val historyMessage: String = "",
+        val rebuildCommit: String = "",
+        val tokenSet: Boolean = false
     )
 
-    data class RemoteVersion(val code: Int, val name: String, val date: String, val sizeBytes: Long)
+    data class RemoteVersion(
+        val code: Int,
+        val name: String,
+        val date: String,
+        val sizeBytes: Long,
+        val commitFull: String = "",
+        val rebuiltFrom: String = ""
+    )
+
+    /** Uma linha do versions.json. versionCode 0 = commit antigo, anterior ao histórico. */
+    data class VersionEntry(
+        val code: Int,
+        val name: String,
+        val date: String,
+        val commit: String,
+        val commitFull: String,
+        val message: String,
+        val rebuiltFrom: String
+    ) {
+        /** Commit de onde o código saiu (uma reconstrução aponta para o original). */
+        val sourceCommit: String get() = rebuiltFrom.ifBlank { commitFull.ifBlank { commit } }
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(UpdateState())
@@ -66,11 +103,186 @@ object AppUpdater {
     private var job: Job? = null
 
     @Volatile
+    private var historyJob: Job? = null
+
+    @Volatile
+    private var rebuildJob: Job? = null
+
+    @Volatile
     private var remote: RemoteVersion? = null
+
+    /** Lê se o token do GitHub já foi salvo (chamado quando a tela liga). */
+    fun init(context: Context) {
+        val set = token(context).isNotBlank()
+        if (_state.value.tokenSet != set) _state.value = _state.value.copy(tokenSet = set)
+    }
+
+    /** Token do GitHub (só no tablet; nunca vai para a tela nem para o repositório). */
+    fun setToken(context: Context, value: String) {
+        val v = value.trim()
+        prefs(context).edit().putString(KEY_GH_TOKEN, v).apply()
+        _state.value = _state.value.copy(tokenSet = v.isNotBlank())
+    }
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun token(context: Context): String = prefs(context).getString(KEY_GH_TOKEN, "").orEmpty()
+
+    /** Baixa a lista das últimas versões publicadas. */
+    fun loadHistory() {
+        if (!BuildConfig.HAS_SELF_UPDATE || historyJob?.isActive == true) return
+        historyJob = scope.launch {
+            _state.value = _state.value.copy(historyLoading = true, historyMessage = "Carregando versões...")
+            runCatching { parseHistoryJson(httpGet(HISTORY_URL + "?t=" + System.currentTimeMillis() / 60_000L)) }
+                .onSuccess { list ->
+                    _state.value = _state.value.copy(
+                        history = list,
+                        historyLoading = false,
+                        historyMessage = if (list.isEmpty()) "Nenhuma versão no histórico ainda" else ""
+                    )
+                }
+                .onFailure { err ->
+                    Log.w(TAG, "Falha ao ler histórico: ${err.message}")
+                    _state.value = _state.value.copy(
+                        historyLoading = false,
+                        historyMessage = "Não deu para carregar as versões. Confira a internet."
+                    )
+                }
+        }
+    }
+
+    fun parseHistoryJson(body: String): List<VersionEntry> {
+        val arr = org.json.JSONArray(body)
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val full = o.optString("commitFull")
+            val short = o.optString("commit").ifBlank { full.take(7) }
+            if (short.isBlank()) return@mapNotNull null
+            VersionEntry(
+                code = o.optInt("versionCode", 0),
+                name = o.optString("versionName"),
+                date = o.optString("builtAt"),
+                commit = short,
+                commitFull = full,
+                message = o.optString("message"),
+                rebuiltFrom = o.optString("rebuiltFrom")
+            )
+        }
+    }
+
+    /**
+     * Voltar para uma versão: o Android recusa instalar um número de versão menor por cima,
+     * então o GitHub gera de novo aquele commit com número novo e publica como a mais nova.
+     * O tablet espera ficar pronto (uns 8 min) e aí é só tocar em "Atualizar agora".
+     */
+    fun rebuild(context: Context, commit: String) {
+        if (!BuildConfig.HAS_SELF_UPDATE) return
+        val sha = commit.trim()
+        if (sha.length < 40 || !sha.all { it.isLetterOrDigit() }) {
+            _state.value = _state.value.copy(status = Status.ERROR, message = "Commit inválido para gerar de novo")
+            return
+        }
+        val tk = token(context)
+        if (tk.isBlank()) {
+            _state.value = _state.value.copy(
+                status = Status.ERROR,
+                message = "Salve o token do GitHub abaixo para poder voltar de versão"
+            )
+            return
+        }
+        rebuildJob?.cancel()
+        rebuildJob = scope.launch {
+            _state.value = _state.value.copy(
+                status = Status.REBUILDING,
+                rebuildCommit = sha,
+                progressPct = 0,
+                message = "Pedindo ao GitHub a versão ${sha.take(7)}..."
+            )
+            try {
+                dispatchRebuild(tk, sha)
+                val started = System.currentTimeMillis()
+                while (true) {
+                    delay(REBUILD_POLL_MS)
+                    val elapsed = System.currentTimeMillis() - started
+                    val r = runCatching { fetchRemoteVersion() }.getOrNull()
+                    if (r != null && r.rebuiltFrom.equals(sha, ignoreCase = true) && r.code > BuildConfig.VERSION_CODE) {
+                        remote = r
+                        _state.value = _state.value.copy(
+                            status = Status.AVAILABLE,
+                            latestCode = r.code,
+                            latestName = r.name,
+                            latestDate = r.date,
+                            progressPct = 0,
+                            rebuildCommit = "",
+                            checkedAtMs = System.currentTimeMillis(),
+                            message = "Versão ${sha.take(7)} pronta. Toque em Atualizar agora."
+                        )
+                        loadHistory()
+                        return@launch
+                    }
+                    if (elapsed > REBUILD_MAX_MS) error("o GitHub demorou demais (mais de 25 min)")
+                    val min = elapsed / 60_000L
+                    _state.value = _state.value.copy(
+                        progressPct = ((elapsed * 100) / (9 * 60_000L)).toInt().coerceIn(1, 95),
+                        message = "GitHub gerando a versão ${sha.take(7)}... ${min} min (leva uns 8 min)"
+                    )
+                }
+            } catch (err: kotlinx.coroutines.CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                Log.w(TAG, "Reconstrução falhou: ${err.message}", err)
+                _state.value = _state.value.copy(
+                    status = Status.ERROR,
+                    rebuildCommit = "",
+                    message = "Não deu para voltar de versão: ${err.message ?: "erro desconhecido"}"
+                )
+            }
+        }
+    }
+
+    fun cancelRebuild() {
+        if (rebuildJob?.isActive != true) return
+        rebuildJob?.cancel()
+        _state.value = _state.value.copy(
+            status = Status.IDLE,
+            rebuildCommit = "",
+            progressPct = 0,
+            message = "Espera cancelada (o GitHub pode terminar mesmo assim; use Procurar atualização)"
+        )
+    }
+
+    private fun dispatchRebuild(token: String, sha: String) {
+        val conn = open(DISPATCH_URL).apply {
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            val body = JSONObject()
+                .put("ref", DISPATCH_REF)
+                .put("inputs", JSONObject().put("commit", sha))
+                .toString()
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            when (val code = conn.responseCode) {
+                in 200..299 -> Unit
+                401 -> error("token do GitHub inválido ou vencido")
+                403, 404 -> error("o token não tem permissão de Actions no AutoDeck (HTTP $code)")
+                422 -> error("o GitHub recusou o pedido (HTTP 422)")
+                else -> error("GitHub respondeu HTTP $code")
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     /** Consulta a versão publicada. [quiet] = checagem automática (não mostra erro de rede). */
     fun check(quiet: Boolean = false) {
         if (!BuildConfig.HAS_SELF_UPDATE || job?.isActive == true) return
+        if (rebuildJob?.isActive == true) return // esperando o GitHub gerar a versão escolhida
         job = scope.launch {
             if (!quiet) _state.value = _state.value.copy(status = Status.CHECKING, message = "Procurando atualização...")
             val result = runCatching { fetchRemoteVersion() }
@@ -152,7 +364,9 @@ object AppUpdater {
             code = code,
             name = json.optString("versionName").ifBlank { code.toString() },
             date = json.optString("builtAt"),
-            sizeBytes = json.optLong("completoBytes", 0L)
+            sizeBytes = json.optLong("completoBytes", 0L),
+            commitFull = json.optString("commitFull"),
+            rebuiltFrom = json.optString("rebuiltFrom")
         )
     }
 

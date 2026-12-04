@@ -1114,12 +1114,146 @@ function buildSystem(root) {
     { className: 'btn-outline', type: 'button', 'data-test': 'settings-update-install', onClick: () => sendCommand('system.update.install') },
     'Atualizar agora'
   );
+  // Versões anteriores: o GitHub gera de novo o commit escolhido com número novo
+  // (o Android não deixa instalar uma versão mais velha por cima).
+  let historyOpen = false;
+  let armedCommit = '';
+  let armedTimer = null;
+  const historyList = el('div', { className: 'fav-list', 'data-test': 'settings-update-history', style: 'display:none;flex-direction:column;gap:6px' });
+  const historyMsg = el('span', { className: 'settings-sub', 'data-test': 'settings-update-history-status' }, '');
+  const historyBtn = el(
+    'button',
+    {
+      className: 'btn-outline',
+      type: 'button',
+      'data-test': 'settings-update-history-toggle',
+      onClick: () => {
+        historyOpen = !historyOpen;
+        historyBtn.textContent = historyOpen ? 'Fechar versões' : 'Versões anteriores';
+        historyWrap.style.display = historyOpen ? 'flex' : 'none';
+        if (historyOpen) sendCommand('system.update.history');
+      }
+    },
+    'Versões anteriores'
+  );
+  const cancelRebuildBtn = el(
+    'button',
+    { className: 'btn-outline', type: 'button', 'data-test': 'settings-update-cancel', style: 'display:none', onClick: () => sendCommand('system.update.cancelRebuild') },
+    'Parar de esperar'
+  );
+  const tokenIn = el('input', {
+    className: 'hd-input',
+    type: 'password',
+    autocomplete: 'off',
+    placeholder: 'Token do GitHub (github_pat_...)',
+    'data-test': 'settings-update-token',
+    style: 'flex:1;min-width:220px'
+  });
+  const tokenSub = el('span', { className: 'settings-sub', style: 'font-size:13px' }, '');
+  const tokenSaveBtn = el(
+    'button',
+    {
+      className: 'btn-outline',
+      type: 'button',
+      'data-test': 'settings-update-token-save',
+      onClick: () => {
+        sendCommand('system.update.token', { value: tokenIn.value.trim() });
+        tokenIn.value = '';
+      }
+    },
+    'Salvar token'
+  );
+  const historyWrap = el(
+    'div',
+    { style: 'display:none;flex-direction:column;gap:8px;margin-top:6px' },
+    kicker('VERSÕES ANTERIORES'),
+    el(
+      'span',
+      { className: 'settings-sub', style: 'font-size:13px' },
+      'Ao escolher uma versão, o GitHub gera ela de novo (uns 8 min). Quando ficar pronta, toque em Atualizar agora. Configurações e dados continuam.'
+    ),
+    historyMsg,
+    historyList,
+    tokenSub,
+    el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, tokenIn, tokenSaveBtn)
+  );
+
+  function fmtBuildDate(iso) {
+    const d = new Date(iso);
+    if (!iso || Number.isNaN(d.getTime())) return '';
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function renderHistory(u) {
+    const list = Array.isArray(u.history) ? u.history : [];
+    historyMsg.textContent = u.historyLoading ? 'Carregando versões...' : u.historyMessage || '';
+    tokenSub.textContent = u.tokenSet
+      ? 'Token do GitHub salvo neste tablet. Para trocar, cole outro e salve.'
+      : 'Para voltar de versão, salve uma vez um token do GitHub (fine-grained, só o repositório AutoDeck, permissão Actions: leitura e escrita).';
+    const rebuilding = u.status === 'REBUILDING';
+    historyList.style.display = list.length ? 'flex' : 'none';
+    historyList.replaceChildren();
+    list.forEach((h, idx) => {
+      const installed = h.code > 0 && h.code === u.currentCode;
+      const waiting = rebuilding && u.rebuildCommit && h.source && u.rebuildCommit.startsWith(h.source.slice(0, 7));
+      const title = `${fmtBuildDate(h.date)}${h.name ? ` · ${h.name}` : ''}`;
+      const sub = `${h.commit}${h.rebuiltFrom ? ` (de novo ${h.rebuiltFrom})` : ''} — ${h.message || 'sem descrição'}`;
+      let action;
+      if (installed) {
+        action = el('span', { className: 'settings-sub', style: 'font-weight:600;white-space:nowrap' }, 'Instalada');
+      } else {
+        const armed = armedCommit === h.source;
+        action = el(
+          'button',
+          {
+            className: 'btn-outline',
+            type: 'button',
+            'data-test': `settings-update-history-install-${idx}`,
+            disabled: rebuilding || !u.tokenSet || !h.source || h.source.length < 40,
+            onClick: () => {
+              if (armedCommit !== h.source) {
+                armedCommit = h.source;
+                clearTimeout(armedTimer);
+                armedTimer = setTimeout(() => {
+                  armedCommit = '';
+                  renderHistory(lastUpdate);
+                }, 5000);
+                renderHistory(lastUpdate);
+                return;
+              }
+              armedCommit = '';
+              clearTimeout(armedTimer);
+              sendCommand('system.update.rebuild', { commit: h.source });
+            }
+          },
+          waiting ? 'Gerando...' : armed ? 'Confirmar?' : 'Instalar esta'
+        );
+      }
+      historyList.appendChild(
+        el(
+          'div',
+          { className: 'fav-list-row', style: 'padding:10px 14px;gap:10px' },
+          el(
+            'span',
+            { style: 'flex:1;display:flex;flex-direction:column;gap:2px;min-width:0' },
+            el('span', { style: 'font-size:15px;font-weight:600' }, title || h.commit),
+            el('span', { className: 'settings-sub', style: 'font-size:13px;overflow:hidden;text-overflow:ellipsis' }, sub)
+          ),
+          action
+        )
+      );
+    });
+  }
+  let lastUpdate = {};
+
   const updateBlock = el(
     'div',
     { className: 'settings-card-block', 'data-test': 'settings-update' },
     kicker('ATUALIZAR APP'),
     updateMsg,
-    el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, updateCheckBtn, updateInstallBtn)
+    el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, updateCheckBtn, updateInstallBtn, historyBtn, cancelRebuildBtn),
+    historyWrap
   );
 
   // Controles da Câmera de Ré (padrão de vídeo + qualidade no SAA7113)
@@ -1262,7 +1396,10 @@ function buildSystem(root) {
   reg(tabUpdaters, (s) => jsonSig(s.settings?.update || {}), (s) => {
     const u = s.settings?.update || {};
     updateBlock.style.display = u.supported ? '' : 'none';
-    const busy = u.status === 'CHECKING' || u.status === 'DOWNLOADING';
+    const busy = u.status === 'CHECKING' || u.status === 'DOWNLOADING' || u.status === 'REBUILDING';
+    lastUpdate = u;
+    cancelRebuildBtn.style.display = u.status === 'REBUILDING' ? '' : 'none';
+    renderHistory(u);
     updateCheckBtn.disabled = busy;
     updateInstallBtn.disabled = busy || !(u.status === 'AVAILABLE' || u.status === 'NEEDS_PERMISSION' || u.status === 'READY' || u.status === 'ERROR');
     updateInstallBtn.textContent = u.status === 'DOWNLOADING' ? `Baixando ${u.progressPct || 0}%` : 'Atualizar agora';

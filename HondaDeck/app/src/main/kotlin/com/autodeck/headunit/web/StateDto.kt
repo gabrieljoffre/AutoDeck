@@ -522,6 +522,24 @@ object StateDto {
                 put("latestDate", u?.latestDate ?: "")
                 put("progressPct", u?.progressPct ?: 0)
                 put("message", u?.message ?: "")
+                put("currentCode", u?.currentCode ?: 0)
+                put("tokenSet", u?.tokenSet ?: false)
+                put("rebuildCommit", u?.rebuildCommit ?: "")
+                put("historyLoading", u?.historyLoading ?: false)
+                put("historyMessage", u?.historyMessage ?: "")
+                put("history", JSONArray().apply {
+                    u?.history?.forEach { h ->
+                        put(JSONObject().apply {
+                            put("code", h.code)
+                            put("name", h.name)
+                            put("date", h.date)
+                            put("commit", h.commit)
+                            put("source", h.sourceCommit)
+                            put("message", h.message)
+                            put("rebuiltFrom", h.rebuiltFrom.take(7))
+                        })
+                    }
+                })
             })
         }
 

@@ -7,10 +7,23 @@ on:
     paths:
       - 'HondaDeck/**'
       - '.github/workflows/build-hondadeck.yml'
+  # "Versões anteriores" no tablet: o Android não instala versão mais velha por cima da
+  # nova, então voltar para uma versão = gerar de novo aquele commit com número novo.
+  # O tablet dispara isto com o token do GitHub salvo nas Configurações.
   workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Commit (SHA completo) para gerar de novo. Vazio = branch atual.'
+        required: false
+        default: ''
 
 permissions:
   contents: write # publicar o APK na release fixa "hondadeck-latest"
+
+# Um build por vez: o versions.json (histórico) é lido e regravado na release.
+concurrency:
+  group: hondadeck-release
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -22,6 +35,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 60
 
       - name: JDK 17
         uses: actions/setup-java@v4
@@ -75,15 +91,37 @@ jobs:
 
       # Lido pelo botão "Atualizar app" do tablet (AppUpdater.kt): só atualiza se o
       # versionCode daqui for maior que o instalado e o tamanho bater.
-      - name: version.json
+      # versions.json = histórico das últimas versões (tela "Versões anteriores").
+      - name: version.json e versions.json
+        env:
+          REBUILT_FROM: ${{ inputs.commit }}
         run: |
           AA="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           CODE=$("$AA" manifest version-code dist/HondaDeck-completo.apk)
           NAME=$("$AA" manifest version-name dist/HondaDeck-completo.apk)
           BYTES=$(stat -c %s dist/HondaDeck-completo.apk)
-          printf '{"versionCode":%s,"versionName":"%s","builtAt":"%s","commit":"%s","branch":"%s","completoBytes":%s}\n' \
-            "$CODE" "$NAME" "$(date -u +%Y-%m-%dT%H:%MZ)" "${GITHUB_SHA::7}" "$GITHUB_REF_NAME" "$BYTES" > dist/version.json
+          FULL=$(git rev-parse HEAD)
+          MSG=$(git log -1 --format=%s HEAD)
+          DATE=$(date -u +%Y-%m-%dT%H:%MZ)
+          jq -n --argjson code "$CODE" --arg name "$NAME" --arg date "$DATE" --arg commit "${FULL::7}" \
+            --arg full "$FULL" --arg msg "$MSG" --arg branch "$GITHUB_REF_NAME" --arg from "${REBUILT_FROM:-}" \
+            --argjson bytes "$BYTES" \
+            '{versionCode:$code,versionName:$name,builtAt:$date,commit:$commit,commitFull:$full,message:$msg,branch:$branch,rebuiltFrom:$from,completoBytes:$bytes}' \
+            > dist/version.json
           cat dist/version.json
+
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/hondadeck-latest/versions.json"
+          if curl -fsSL "$URL" -o old.json && jq -e 'type=="array"' old.json > /dev/null; then
+            echo "Histórico existente: $(jq length old.json) versões"
+          else
+            # Primeira vez: começa com os últimos commits do HondaDeck (sem número de versão)
+            git log -n 25 --skip 1 --format='%h%x09%H%x09%cI%x09%s' HEAD -- . | \
+              jq -R -s --arg branch "$GITHUB_REF_NAME" 'split("\n") | map(select(length > 0) | split("\t") |
+                {versionCode:0,versionName:"",builtAt:.[2],commit:.[0],commitFull:.[1],message:(.[3:] | join(" ")),branch:$branch,rebuiltFrom:""})' > old.json
+            echo "Histórico novo a partir do git log: $(jq length old.json) versões"
+          fi
+          jq --slurpfile n dist/version.json '[$n[0] | del(.completoBytes)] + . | .[:40]' old.json > dist/versions.json
+          rm -f old.json
 
       - name: Publicar APKs
         uses: actions/upload-artifact@v4
@@ -114,6 +152,7 @@ jobs:
             HondaDeck/dist/HondaDeck.apk
             HondaDeck/dist/HondaDeck-completo.apk
             HondaDeck/dist/version.json
+            HondaDeck/dist/versions.json
 
       # Os testes do app rodam depois do APK publicado: uma falha aqui aparece
       # em vermelho, mas não impede baixar o APK para testar no carro.

@@ -148,6 +148,7 @@ class WebBridge(
                 pushFullState(runtime.uiState.value)
                 runtime.connectSpotify(activityContext)
                 // Checagem silenciosa de versão nova e letras do mapa (nomes de rua offline)
+                com.autodeck.headunit.update.AppUpdater.init(activityContext)
                 com.autodeck.headunit.update.AppUpdater.check(quiet = true)
                 scope.launch(Dispatchers.IO) { runtime.tileRouter.prefetchGlyphs() }
                 if (runtime.uiState.value.spotifyStatus == com.autodeck.headunit.media.SpotifyLinkStatus.CONNECTED) {
@@ -332,6 +333,15 @@ class WebBridge(
             "system.downloadOfflineMap" -> runtime.downloadOfflineMap()
             "system.update.check" -> com.autodeck.headunit.update.AppUpdater.check()
             "system.update.install" -> com.autodeck.headunit.update.AppUpdater.downloadAndInstall(activityContext)
+            "system.update.history" -> com.autodeck.headunit.update.AppUpdater.loadHistory()
+            "system.update.rebuild" ->
+                com.autodeck.headunit.update.AppUpdater.rebuild(activityContext, args.optString("commit"))
+            "system.update.cancelRebuild" -> com.autodeck.headunit.update.AppUpdater.cancelRebuild()
+            "system.update.token" -> {
+                com.autodeck.headunit.update.AppUpdater.setToken(activityContext, args.optString("value"))
+                val saved = args.optString("value").isNotBlank()
+                runtime.emitWebEvent("toast", if (saved) "Token do GitHub salvo no tablet" else "Token do GitHub apagado")
+            }
             "system.openSettings" -> openTabletSettings(args.optString("page"))
             "camera.toggle" -> runtime.toggleManualCameraPreview()
             "calendar.refresh" -> runtime.refreshCalendar(force = true)
@@ -573,6 +583,10 @@ class WebBridge(
             "system.downloadOfflineMap",
             "system.update.check",
             "system.update.install",
+            "system.update.history",
+            "system.update.rebuild",
+            "system.update.cancelRebuild",
+            "system.update.token",
             "system.openSettings",
             "camera.toggle",
             "calendar.refresh",
