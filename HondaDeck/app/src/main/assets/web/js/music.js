@@ -672,6 +672,39 @@ export function focusFullMusicSearch() {
   $('full-music-input')?.focus();
 }
 
+// O Spotify não informa a outros apps se uma música está baixada. Sem internet, se a música
+// está tocando e o tempo anda, ela só pode estar baixada: mostra o selo "Baixada".
+let netProbe = { title: '', pos: -1, advancing: false };
+
+function updateOfflineBadges(state, hasTrack, playing) {
+  const offline = String(state.status?.net || 'ONLINE').toUpperCase() !== 'ONLINE';
+  const title = String(media.title || '');
+  const pos = Math.max(0, Number(media.positionMs || 0));
+  if (title !== netProbe.title || pos < netProbe.pos - 5000) {
+    netProbe = { title, pos, advancing: false };
+  } else if (playing && pos > netProbe.pos + 1000) {
+    netProbe.advancing = true;
+    netProbe.pos = pos;
+  }
+  let text = '';
+  let warn = false;
+  if (offline && hasTrack) {
+    if (playing && netProbe.advancing) {
+      text = '↓ Baixada · tocando sem internet';
+    } else {
+      text = 'Sem internet · só toca música baixada';
+      warn = true;
+    }
+  }
+  for (const id of ['home-music-offline', 'full-music-offline']) {
+    const b = $(id);
+    if (!b) continue;
+    b.textContent = text;
+    b.classList.toggle('hidden', !text);
+    b.classList.toggle('warn', warn);
+  }
+}
+
 export function updateMusic(state) {
   lastState = state;
   media = state.media || {};
@@ -707,6 +740,7 @@ export function updateMusic(state) {
   setCover($('full-cover-img'), $('full-cover-fallback'), media.coverUrl);
 
   const playing = Boolean(media.playing);
+  updateOfflineBadges(state, hasTrack, playing);
   setPlayIcon($('home-play-icon'), playing);
   setPlayIcon($('mini-play-icon'), playing);
   setPlayIcon($('full-play-icon'), playing);

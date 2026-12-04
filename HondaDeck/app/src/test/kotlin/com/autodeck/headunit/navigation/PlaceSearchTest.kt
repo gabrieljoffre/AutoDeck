@@ -8,6 +8,46 @@ import org.junit.Test
 class PlaceSearchTest {
 
     @Test
+    fun `coordenadas digitadas viram destino sem internet`() = runBlocking {
+        assertEquals(-16.3281 to -48.9534, PlaceSearch.parseCoordinates("-16.3281, -48.9534"))
+        assertEquals(-16.3281 to -48.9534, PlaceSearch.parseCoordinates("-16,3281; -48,9534"))
+        assertEquals(-16.3281 to -48.9534, PlaceSearch.parseCoordinates("-16.3281 -48.9534"))
+        assertEquals(null, PlaceSearch.parseCoordinates("rua 10, 123"))
+        assertEquals(null, PlaceSearch.parseCoordinates("123 456"))
+        assertEquals(null, PlaceSearch.parseCoordinates("-95.1, 20.2"))
+
+        var calls = 0
+        val engine = PlaceSearch(httpFetcher = { calls++; error("sem internet") }, minIntervalMs = 0L)
+        val res = engine.search("-16.3281, -48.9534", -16.3281, -48.9534)
+        assertEquals(1, res.size)
+        assertEquals(-16.3281, res[0].lat, 1e-9)
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun `TomTom traz estabelecimentos e basta quando ha 4 perto`() = runBlocking {
+        val tomtom = """
+            {"results":[
+              {"poi":{"name":"Posto Shell A"},"address":{"streetName":"Av. Brasil","streetNumber":"100","municipality":"Anápolis","countrySubdivisionCode":"GO"},"position":{"lat":-16.329,"lon":-48.953}},
+              {"poi":{"name":"Posto Shell B"},"address":{"municipality":"Anápolis"},"position":{"lat":-16.331,"lon":-48.951}},
+              {"poi":{"name":"Posto Shell C"},"address":{"municipality":"Anápolis"},"position":{"lat":-16.335,"lon":-48.955}},
+              {"poi":{"name":"Posto Shell D"},"address":{"municipality":"Anápolis"},"position":{"lat":-16.340,"lon":-48.960}}
+            ]}
+        """.trimIndent()
+        val urls = mutableListOf<String>()
+        val engine = PlaceSearch(
+            httpFetcher = { url -> urls += url; if (url.contains("api.tomtom.com")) tomtom else "[]" },
+            minIntervalMs = 0L,
+            tomtomKey = { "chave-teste" }
+        )
+        val res = engine.search("Posto Shell", -16.3281, -48.9534)
+        assertEquals(4, res.size)
+        assertEquals("Posto Shell A", res[0].name)
+        assertTrue(res[0].address.contains("Av. Brasil, 100"))
+        assertEquals(1, urls.size) // não precisou do OpenStreetMap
+    }
+
+    @Test
     fun `expande termos curtos posto e oficina e ordena resultados por distancia`() = runBlocking {
         assertEquals("posto de combustível", PlaceSearch.expandQuery("posto"))
         assertEquals("oficina mecânica", PlaceSearch.expandQuery("Oficina"))

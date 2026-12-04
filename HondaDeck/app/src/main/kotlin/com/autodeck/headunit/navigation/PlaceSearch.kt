@@ -53,7 +53,9 @@ data class LocalPlaceHint(
 class PlaceSearch(
     private val httpFetcher: suspend (String) -> String = { url -> defaultHttpGet(url) },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
-    private val minIntervalMs: Long = 1_000L
+    private val minIntervalMs: Long = 1_000L,
+    /** Chave do TomTom (a mesma do trânsito): busca de estabelecimentos quando há internet. */
+    private val tomtomKey: () -> String = { "" }
 ) {
     private data class CacheEntry(
         val savedAtMs: Long,
@@ -77,6 +79,19 @@ class PlaceSearch(
         val raw = query.trim()
         if (raw.length < 2) return emptyList()
 
+        // Coordenadas digitadas ("-16.3281, -48.9534"): vai direto, sem internet
+        parseCoordinates(raw)?.let { (lat, lon) ->
+            return listOf(
+                PlaceSearchResult(
+                    name = "Coordenadas ${formatCoord(lat)}, ${formatCoord(lon)}",
+                    address = "Ponto marcado pelas coordenadas",
+                    lat = lat,
+                    lon = lon,
+                    distanceKm = calcDistanceKm(originLat, originLon, lat, lon)
+                )
+            )
+        }
+
         val localHits = matchLocalHints(raw, localHints, originLat, originLon)
         val localPriority = localHits.filter { it.priority }
         val localDistantRecents = localHits.filterNot { it.priority }.map { it.result }
@@ -98,6 +113,48 @@ class PlaceSearch(
             return mergeResults(localPriority.map { it.result }, sortPlaces(cachedRemote + localDistantRecents, effectiveQuery, raw))
         }
 
+        // 0) TomTom (estabelecimentos comerciais: postos, lojas, restaurantes), se houver chave.
+        //    Com 4+ resultados perto já basta; senão completa com Photon/Nominatim.
+        val key = tomtomKey().trim()
+        if (key.isNotEmpty()) {
+            val tomtom = runCatching {
+                parseTomTomResults(httpFetcher(buildTomTomUrl(effectiveQuery, originLat, originLon, key)), originLat, originLon)
+            }.getOrDefault(emptyList())
+            if (tomtom.count { it.distanceKm <= REGIONAL_KM } >= 4) {
+                synchronized(cache) { cache[cacheKey] = CacheEntry(clockMs(), tomtom) }
+                return mergeResults(
+                    localPriority.map { it.result },
+                    sortPlaces(tomtom + localDistantRecents, effectiveQuery, raw)
+                )
+            }
+            if (tomtom.isNotEmpty()) {
+                val rest = searchOpenStreetMap(raw, effectiveQuery, originLat, originLon)
+                val remote = deduplicateAndSort(tomtom + rest)
+                synchronized(cache) { cache[cacheKey] = CacheEntry(clockMs(), remote) }
+                return mergeResults(
+                    localPriority.map { it.result },
+                    sortPlaces(remote + localDistantRecents, effectiveQuery, raw)
+                )
+            }
+        }
+
+        val remote = searchOpenStreetMap(raw, effectiveQuery, originLat, originLon)
+        synchronized(cache) {
+            cache[cacheKey] = CacheEntry(clockMs(), remote)
+        }
+        return mergeResults(
+            localPriority.map { it.result },
+            sortPlaces(remote + localDistantRecents, effectiveQuery, raw)
+        )
+    }
+
+    /** Photon + Nominatim (OpenStreetMap, sem chave). */
+    private suspend fun searchOpenStreetMap(
+        raw: String,
+        effectiveQuery: String,
+        originLat: Double,
+        originLon: Double
+    ): List<PlaceSearchResult> {
         // 1) Photon (rápido, tolerante a typos/incompletos, com viés na posição atual)
         var photonResults: List<PlaceSearchResult> = emptyList()
         var alreadyGotNominatimArray = false
@@ -152,14 +209,7 @@ class PlaceSearch(
 
             remote = deduplicateAndSort(photonResults + nomParsed)
         }
-
-        synchronized(cache) {
-            cache[cacheKey] = CacheEntry(clockMs(), remote)
-        }
-        return mergeResults(
-            localPriority.map { it.result },
-            sortPlaces(remote + localDistantRecents, effectiveQuery, raw)
-        )
+        return remote
     }
 
     private suspend fun fetchNominatimRateLimited(url: String): String = nominatimMutex.withLock {
@@ -178,6 +228,76 @@ class PlaceSearch(
         private const val MAX_RESULTS = 8
         private const val REGIONAL_KM = 80.0
         private const val FAR_CUTOFF_KM = 250.0
+
+        private val COORD_NUMBER = Regex("-?\\d+(?:[.,]\\d+)?")
+        private val COORD_ONLY = Regex("^[\\s\\d.,;°+\\-/()]+$")
+
+        /**
+         * "-16.3281, -48.9534", "-16,3281; -48,9534" ou "-16.3281 -48.9534" -> (lat, lon).
+         * Só aceita dois números com casas decimais dentro dos limites do planeta.
+         */
+        fun parseCoordinates(raw: String): Pair<Double, Double>? {
+            val text = raw.trim()
+            if (text.length < 7 || !COORD_ONLY.matches(text)) return null
+            val nums = COORD_NUMBER.findAll(text).map { it.value }.toList()
+            if (nums.size != 2) return null
+            if (nums.any { !it.contains('.') && !it.contains(',') }) return null // "123 45" não é coordenada
+            val lat = nums[0].replace(',', '.').toDoubleOrNull() ?: return null
+            val lon = nums[1].replace(',', '.').toDoubleOrNull() ?: return null
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+            if (lat == 0.0 && lon == 0.0) return null
+            return lat to lon
+        }
+
+        fun formatCoord(v: Double): String = String.format(Locale.US, "%.5f", v)
+
+        /** TomTom Fuzzy Search (plano gratuito, mesma chave do trânsito), com viés na posição atual. */
+        fun buildTomTomUrl(query: String, lat: Double, lon: Double, key: String): String {
+            val q = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+            return "https://api.tomtom.com/search/2/search/$q.json?key=${URLEncoder.encode(key, "UTF-8")}" +
+                "&lat=${formatCoord(lat)}&lon=${formatCoord(lon)}&countrySet=BR&language=pt-BR" +
+                "&limit=$MAX_RESULTS&typeahead=true&idxSet=POI,PAD,Addr,Str,Geo"
+        }
+
+        fun parseTomTomResults(json: String, originLat: Double, originLon: Double): List<PlaceSearchResult> {
+            val results = JSONObject(json).optJSONArray("results") ?: return emptyList()
+            val out = mutableListOf<PlaceSearchResult>()
+            for (i in 0 until results.length()) {
+                val r = results.optJSONObject(i) ?: continue
+                val pos = r.optJSONObject("position") ?: continue
+                val lat = pos.optDouble("lat", Double.NaN)
+                val lon = pos.optDouble("lon", Double.NaN)
+                if (!lat.isFinite() || !lon.isFinite()) continue
+                val addr = r.optJSONObject("address") ?: JSONObject()
+                val poiName = r.optJSONObject("poi")?.optString("name")?.trim().orEmpty()
+                val street = addr.optString("streetName").trim()
+                val number = addr.optString("streetNumber").trim()
+                val streetFull = when {
+                    street.isNotBlank() && number.isNotBlank() -> "$street, $number"
+                    else -> street
+                }
+                val district = addr.optString("municipalitySubdivision").trim()
+                val city = addr.optString("municipality").trim()
+                val uf = addr.optString("countrySubdivisionCode").trim()
+                    .ifBlank { abbreviateBrState(addr.optString("countrySubdivision").trim()) }
+                val name = poiName
+                    .ifBlank { streetFull }
+                    .ifBlank { addr.optString("freeformAddress").trim() }
+                    .ifBlank { "Local" }
+                val parts = mutableListOf<String>()
+                if (streetFull.isNotBlank() && !streetFull.equals(name, ignoreCase = true)) parts += streetFull
+                if (district.isNotBlank() && !district.equals(name, ignoreCase = true)) parts += district
+                if (city.isNotBlank()) parts += if (uf.isNotBlank()) "$city - $uf" else city
+                out += PlaceSearchResult(
+                    name = name,
+                    address = parts.distinct().joinToString(", "),
+                    lat = lat,
+                    lon = lon,
+                    distanceKm = calcDistanceKm(originLat, originLon, lat, lon)
+                )
+            }
+            return deduplicateAndSort(out)
+        }
 
         /** Expande atalhos comuns de direção para consultas melhores. */
         fun expandQuery(raw: String): String {
@@ -572,7 +692,7 @@ class PlaceSearch(
             }
             try {
                 if (conn.responseCode !in 200..299) {
-                    error("PlaceSearch HTTP ${conn.responseCode} em $url")
+                    error("PlaceSearch HTTP ${conn.responseCode} em ${url.substringBefore('?')}") // sem a chave
                 }
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } finally {

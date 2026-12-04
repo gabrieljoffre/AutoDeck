@@ -45,6 +45,16 @@ object BakedKeys {
         }
     }
 
+    /** Chave digitada nas Configurações do tablet (fica só nas preferências privadas). */
+    fun setMapsJs(context: Context, value: String) = save(context, MAPS_JS, value)
+
+    fun setTomtom(context: Context, value: String) = save(context, TOMTOM, value)
+
+    private fun save(context: Context, name: String, value: String) {
+        init(context)
+        prefs?.edit()?.putString(name, value.trim())?.apply()
+    }
+
     private fun resolve(name: String, buildValue: String): String =
         buildValue.trim().ifEmpty { prefs?.getString(name, "")?.trim().orEmpty() }
 

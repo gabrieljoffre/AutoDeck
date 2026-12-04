@@ -489,6 +489,8 @@ object StateDto {
             put("spotifyShowPlaylists", ui.config.spotifyShowPlaylists)
             put("spotifyShowRecent", ui.config.spotifyShowRecent)
             put("geminiKeySet", ui.config.geminiApiKey.isNotBlank())
+            put("mapsKeySet", extras.mapsJsApiKey.isNotBlank())
+            put("tomtomKeySet", com.autodeck.headunit.data.BakedKeys.tomtom.isNotBlank())
             put("geminiModel", ui.config.geminiModel)
             put("geminiLiveModel", ui.config.geminiLiveModel)
             put("wakeWord", ui.config.wakeWordPhrase)

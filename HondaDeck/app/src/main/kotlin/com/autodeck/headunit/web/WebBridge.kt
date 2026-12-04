@@ -456,6 +456,18 @@ class WebBridge(
                 val v = args.optFiniteDouble("value")?.roundToInt() ?: return
                 runtime.setCameraImageAdjustments(saturation = v)
             }
+            "mapsKey" -> {
+                val v = args.optString("value").trim()
+                com.autodeck.headunit.data.BakedKeys.setMapsJs(activityContext, v)
+                runtime.emitWebEvent("toast", if (v.isNotEmpty()) "Chave do Google salva no tablet" else "Chave do Google apagada")
+                pushFullState(runtime.uiState.value)
+            }
+            "tomtomKey" -> {
+                val v = args.optString("value").trim()
+                com.autodeck.headunit.data.BakedKeys.setTomtom(activityContext, v)
+                runtime.emitWebEvent("toast", if (v.isNotEmpty()) "Chave do TomTom salva no tablet" else "Chave do TomTom apagada")
+                pushFullState(runtime.uiState.value)
+            }
             else -> Log.w(TAG, "Chave desconhecida em settings.set: '$key'")
         }
     }

@@ -432,6 +432,7 @@ function initMapLibreStage() {
       updateRecenterUi();
     }
   });
+  setupMlLongPress();
   mlMap.on('error', (e) => console.warn('[HondaDeck] MapLibre:', e?.error?.message || e));
   // Se o mapa abriu sem internet ou travou no carregamento, tenta de novo (antes ficava só o fundo)
   const reloadStyle = () => mlMap && mlMap.setStyle(currentMlStyle(effectiveTheme), { diff: false });
@@ -519,19 +520,125 @@ function mlFollowCamera({ immediate = false, duration = 700, linear = false } = 
 // Google Maps JavaScript API (quando MAPS_JS_API_KEY está presente)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Segurar o dedo no mapa = marcar um ponto: "Ir para cá" ou "Salvar favorito"
+// (funciona sem internet; a rota em si ainda precisa de internet)
+// ---------------------------------------------------------------------------
+
+let mlPressTimer = null;
+let mlPressStart = null;
+let mlPointPopup = null;
+const LONG_PRESS_MS = 650;
+
+function setupMlLongPress() {
+  const cancel = () => {
+    clearTimeout(mlPressTimer);
+    mlPressTimer = null;
+  };
+  mlMap.on('touchstart', (e) => {
+    cancel();
+    if (!isMapInteractiveMode(currentMode) || (e.originalEvent?.touches?.length || 0) !== 1) return;
+    mlPressStart = e.point;
+    const lngLat = e.lngLat;
+    mlPressTimer = setTimeout(() => {
+      mlPressTimer = null;
+      showPointMenu(lngLat);
+    }, LONG_PRESS_MS);
+  });
+  mlMap.on('touchmove', (e) => {
+    if (mlPressTimer && mlPressStart && e.point.dist(mlPressStart) > 12) cancel();
+  });
+  mlMap.on('touchend', cancel);
+  mlMap.on('touchcancel', cancel);
+  mlMap.on('zoomstart', cancel);
+  // Mouse (testes no PC): botão direito
+  mlMap.on('contextmenu', (e) => {
+    if (isMapInteractiveMode(currentMode)) showPointMenu(e.lngLat);
+  });
+}
+
+function showPointMenu(lngLat) {
+  if (!mlMap || !window.maplibregl || !lngLat) return;
+  mlPointPopup?.remove();
+  const lat = Number(lngLat.lat);
+  const lon = Number(lngLat.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  const coords = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  const close = () => mlPointPopup?.remove();
+  const box = el(
+    'div',
+    { className: 'map-point-menu', 'data-test': 'map-point-menu' },
+    el('div', { className: 'map-point-title' }, 'Ponto marcado'),
+    el('div', { className: 'map-point-sub' }, coords),
+    el(
+      'div',
+      { className: 'map-point-actions' },
+      el(
+        'button',
+        {
+          className: 'btn-outline',
+          type: 'button',
+          'data-test': 'map-point-go',
+          onClick: () => {
+            close();
+            startRoute(`Ponto ${coords}`, lat, lon);
+          }
+        },
+        'Ir para cá'
+      ),
+      el(
+        'button',
+        {
+          className: 'btn-outline',
+          type: 'button',
+          'data-test': 'map-point-fav',
+          onClick: () => {
+            close();
+            sendCommand('fav.save', { name: `Ponto ${coords}`, address: coords, lat, lon });
+          }
+        },
+        'Salvar favorito'
+      )
+    )
+  );
+  mlPointPopup = new window.maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '340px', className: 'hd-point-popup' })
+    .setLngLat([lon, lat])
+    .setDOMContent(box)
+    .addTo(mlMap);
+}
+
+// Com o MapLibre (mapa baixado) na tela, o Google entra só para a busca de estabelecimentos:
+// o mapa continua o mesmo e funciona sem internet.
+let gplacesOnly = false;
+
+function googlePlacesActive() {
+  if (gplacesOnly) return Boolean(window.google?.maps?.places);
+  return activeProvider === 'google' && gmapsLoaded;
+}
+
+function onGoogleScriptReady() {
+  if (mlMap) {
+    gplacesOnly = true;
+    console.info('[HondaDeck] Google Places ativo para a busca (mapa continua o baixado)');
+    return;
+  }
+  onGoogleMapsReady();
+}
+
 function loadGoogleMapsScript(apiKey) {
-  if (!apiKey || gmapsLoaded || gmapsLoadingKey === apiKey) return;
+  if (!apiKey || gmapsLoaded || gplacesOnly || gmapsLoadingKey === apiKey) return;
+  if (!navigator.onLine) return; // sem internet tenta de novo no próximo estado
   gmapsLoadingKey = apiKey;
 
   if (window.google && window.google.maps) {
-    onGoogleMapsReady();
+    onGoogleScriptReady();
     return;
   }
 
   const cbName = '__hdGoogleMapsReady';
   window[cbName] = () => {
     delete window[cbName];
-    onGoogleMapsReady();
+    onGoogleScriptReady();
   };
 
   const script = document.createElement('script');
@@ -752,6 +859,7 @@ async function runGooglePlacesAutocomplete(query) {
           };
         });
       gmapAutocompleteLoading = false;
+      if (!gmapAutocompleteResults.length) return false; // Google não achou: tenta TomTom/OpenStreetMap
       renderActiveSearchUIs();
       return true;
     }
@@ -1008,11 +1116,20 @@ function attachStageToSlot(mode) {
 // Busca inteligente (debounce 300 ms, Places ou Photon/Nominatim + fav/recentes)
 // ---------------------------------------------------------------------------
 
+// "-16.3281, -48.9534": coordenadas vão direto para o app (funciona sem internet)
+function looksLikeCoordinates(q) {
+  const t = String(q || '').trim();
+  if (!/^[\s\d.,;°+\-/()]+$/.test(t)) return false;
+  const nums = t.match(/-?\d+(?:[.,]\d+)?/g) || [];
+  return nums.length === 2 && nums.every((n) => /[.,]/.test(n));
+}
+
 const debouncedSearch = debounce(async (q) => {
-  if (activeProvider === 'google' && gmapsLoaded) {
+  if (googlePlacesActive() && navigator.onLine && !looksLikeCoordinates(q)) {
     const handled = await runGooglePlacesAutocomplete(q);
     if (handled) return;
   }
+  gmapAutocompleteQuery = '';
   sendCommand('map.search', { query: q });
 }, 300);
 
@@ -1049,7 +1166,7 @@ function getMergedSearchSuggestions(q, maxRemote = 6) {
   });
 
   // 3) Resultados remotos (Google Places quando ativo, ou Photon/Nominatim do backend)
-  const useGoogleList = activeProvider === 'google' && gmapsLoaded && gmapAutocompleteQuery === q;
+  const useGoogleList = googlePlacesActive() && gmapAutocompleteQuery === q;
   const rawRemote = useGoogleList ? gmapAutocompleteResults : (mp.search?.results || []);
   const remoteHits = [];
   for (const r of rawRemote) {

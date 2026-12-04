@@ -1102,6 +1102,58 @@ function buildSystem(root) {
   const version = el('span', { className: 'settings-sub' }, '');
   const offlineMapSub = el('span', { className: 'settings-sub', 'data-test': 'settings-offline-status' }, '');
 
+  // Chaves da busca de lugares (Google Places e TomTom). O APK do GitHub vem sem chaves:
+  // aqui elas ficam salvas só no tablet e nunca aparecem na tela.
+  function keyRow(label, settingKey, testId) {
+    const input = el('input', {
+      className: 'hd-input',
+      type: 'password',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      'data-test': testId,
+      style: 'flex:1;min-width:220px'
+    });
+    const status = el('span', { className: 'settings-sub', style: 'font-size:13px' }, '');
+    const save = () => {
+      const v = input.value.trim();
+      if (!v) {
+        showToast(`Cole a chave do ${label} antes de salvar`, 'error');
+        return;
+      }
+      sendCommand('settings.set', { key: settingKey, value: v });
+      input.value = '';
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') save();
+    });
+    const node = el(
+      'div',
+      { style: 'display:flex;flex-direction:column;gap:6px' },
+      status,
+      el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, input, el('button', { className: 'btn-outline', type: 'button', onClick: save }, 'Salvar'))
+    );
+    const update = (isSet) => {
+      status.textContent = isSet ? `${label}: chave configurada ✓ (não é exibida)` : `${label}: sem chave`;
+      status.style.color = isSet ? 'var(--green)' : 'var(--yellow)';
+      input.placeholder = isSet ? 'Configurada — cole outra para substituir' : `Cole a chave do ${label}`;
+    };
+    return { node, update };
+  }
+  const googleKeyRow = keyRow('Google Maps', 'mapsKey', 'settings-maps-key');
+  const tomtomKeyRow = keyRow('TomTom', 'tomtomKey', 'settings-tomtom-key');
+  const placesBlock = el(
+    'div',
+    { className: 'settings-card-block', 'data-test': 'settings-places-keys' },
+    kicker('BUSCA DE LUGARES'),
+    el(
+      'span',
+      { className: 'settings-sub', style: 'font-size:13px' },
+      'Com internet: Google (estabelecimentos) → TomTom → OpenStreetMap. Sem internet: favoritos, recentes e coordenadas (ex.: -16.32810, -48.95340). Segure o dedo no mapa para marcar um ponto.'
+    ),
+    googleKeyRow.node,
+    tomtomKeyRow.node
+  );
+
   // Atualização do app (só na versão completo, instalada pelo USB)
   const updateMsg = el('span', { className: 'settings-sub', 'data-test': 'settings-update-status' }, '');
   const updateCheckBtn = el(
@@ -1382,9 +1434,15 @@ function buildSystem(root) {
         camResetBtn
       )
     ),
+    placesBlock,
     updateBlock,
     el('div', { className: 'settings-card-block' }, kicker('VERSÃO'), version)
   );
+
+  reg(tabUpdaters, (s) => `${s.settings?.mapsKeySet}|${s.settings?.tomtomKeySet}`, (s) => {
+    googleKeyRow.update(Boolean(s.settings?.mapsKeySet));
+    tomtomKeyRow.update(Boolean(s.settings?.tomtomKeySet));
+  });
 
   reg(tabUpdaters, (s) => jsonSig(s.map?.offline || {}), (s) => {
     const o = s.map?.offline || {};

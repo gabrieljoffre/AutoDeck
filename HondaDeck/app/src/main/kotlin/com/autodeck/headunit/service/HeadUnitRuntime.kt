@@ -213,7 +213,7 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
     private val mediaController = MediaAndNotificationController.get(appContext)
     private val gpsTracker = GpsNavigationTracker(appContext)
     private val routeNavigator = InAppRouteNavigator(scope)
-    private val placeSearch = PlaceSearch()
+    private val placeSearch = PlaceSearch(tomtomKey = { com.autodeck.headunit.data.BakedKeys.tomtom })
     private val spotifyWeb = mediaController.spotifyWeb
     private var spotifyWebAuthAskedAtMs = 0L
     private var spotifySearchJob: Job? = null
