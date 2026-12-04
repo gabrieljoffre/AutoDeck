@@ -280,6 +280,8 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
 
     private var obdTransport: ObdTransport? = null
     private var obdJob: Job? = null
+    @Volatile
+    private var carAudioKickJob: Job? = null
     private var cameraJob: Job? = null
     private var latestValidGrid: LumaGrid? = null
     private var lowVoltageSinceMs: Long? = null
@@ -548,6 +550,33 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
 
     fun emitWebEvent(name: String, text: String = "", mode: String = "") {
         _webEvents.tryEmit(WebBridgeEvent(name = name, text = text, mode = mode))
+    }
+
+    /**
+     * Som do carro (Taramps) acabou de conectar pelo Bluetooth. O Bluetooth conecta antes do
+     * amplificador/processador estar pronto: a música aparece "tocando" no Spotify, mas não sai
+     * nos alto-falantes. Alguns segundos depois: garante volume e reinicia o envio do áudio
+     * (pausa e volta a tocar), que é o que faz o Taramps "pegar" o som.
+     */
+    private fun kickCarAudio() {
+        carAudioKickJob?.cancel()
+        carAudioKickJob = scope.launch {
+            delay(CAR_AUDIO_SETTLE_MS)
+            val mgr = audioManager
+            if (mgr != null && !_uiState.value.isAudioMuted) {
+                val cur = runCatching { mgr.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1)
+                if (cur == 0) {
+                    android.util.Log.i("HeadUnitRuntime", "Som do carro conectou com volume 0: restaurando")
+                    setMasterVolumePct(volumeBeforeMutePct.coerceIn(30, 100))
+                }
+            }
+            if (_uiState.value.mediaState.isPlaying) {
+                android.util.Log.i("HeadUnitRuntime", "Som do carro conectou: reiniciando o envio do áudio")
+                withContext(Dispatchers.Main) { mediaController.pause() }
+                delay(700L)
+                withContext(Dispatchers.Main) { mediaController.play() }
+            }
+        }
     }
 
     fun setMasterVolumePct(pct: Int) {
@@ -2081,6 +2110,8 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
         }
         scope.launch {
             audioMonitor.status.collect { route ->
+                val wasConnected = _uiState.value.audioRoute.linkStatus == LinkStatus.CONNECTED
+                if (route.linkStatus == LinkStatus.CONNECTED && !wasConnected) kickCarAudio()
                 coordinator.updateAudioBluetooth(route.linkStatus, route.routeLabel)
                 ignitionMonitor.syncFromAudioRoute(
                     routeConnected = route.linkStatus == LinkStatus.CONNECTED,
@@ -2615,6 +2646,8 @@ class HeadUnitRuntime private constructor(private val appContext: Context) : Car
         private const val WEATHER_RETRY_MS = 2 * 60_000L
         /** Nos 3 primeiros minutos (após abrir o app ou ligar o carro) o OBD tenta a cada poucos segundos. */
         private const val OBD_FAST_RETRY_WINDOW_MS = 3 * 60_000L
+        /** Tempo para o amplificador/processador do carro ligar depois do Bluetooth conectar. */
+        private const val CAR_AUDIO_SETTLE_MS = 3_500L
         private const val WEATHER_TICK_MS = 30_000L
         private const val KEY_SPOTIFY_RECENT_SEARCHES = "recent_searches_json"
         private const val MAX_SPOTIFY_RECENT_SEARCHES = 8
